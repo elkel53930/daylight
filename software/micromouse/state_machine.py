@@ -256,6 +256,11 @@ class MicromouseMission:
                 self.runner.turn_right()
             elif action == "back":
                 self.runner.turn_back()
+                # 180度旋回は誤差が蓄積しやすいので、旋回後にカメラで
+                # 位置・向きを補正する(スタート以外でも実行)。
+                self._log(event="recenter_on_180", cell=(self.pose.x, self.pose.y))
+                self._recenter_here()
+                self._set_state(MissionState.EXPLORATION)
 
         # Phase 6: 次のセルの判断位置まで前進
         if action == "fwd":
