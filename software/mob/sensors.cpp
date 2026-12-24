@@ -70,7 +70,10 @@ void Sensors::update(uint32_t time_delta_ms) {
     float delta_distance = (distance_r + distance_l) / 2.0f;
     
     // 角度計算（rad）
-    float delta_angle_gyro = gyro_z_radps * (static_cast<float>(time_delta_ms) / 1000.0f);
+    // GCALで測ったオフセットを引いてから積分する（get_gyro_z() と同じ補正。
+    // 生値のまま積分すると静止中も角度が流れ続ける）
+    float delta_angle_gyro = (gyro_z_radps - gyro_offset_.load(std::memory_order_relaxed))
+        * (static_cast<float>(time_delta_ms) / 1000.0f);
     float delta_angle_encoder = (distance_r - distance_l) / WHEEL_BASE;
     
     // ジャイロ積分を優先（相補フィルタは後で追加可）
