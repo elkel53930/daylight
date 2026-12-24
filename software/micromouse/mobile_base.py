@@ -16,7 +16,7 @@ Twilight の mobile_base_threaded.py を同期版として再実装したもの�
 from __future__ import annotations
 
 import time
-from typing import Callable, List, Optional
+from typing import Callable, Dict, List, Optional
 
 import serial
 
@@ -253,6 +253,31 @@ class MobileBase:
                         return None
                 continue
         return None
+
+    def get_all_params(self, timeout_s: float = 2.0) -> Dict[str, float]:
+        """全パラメータを取得する(PGET → PVAL,... の列 → PLISTEND)。
+
+        timeout_s は行が途絶えてよい時間。PLISTEND が来ない・値が読めない
+        場合は、欠けた一覧を全件と誤認させないよう MobileBaseError にする。
+        """
+        self._send("PGET\n")
+        params: Dict[str, float] = {}
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            self._check_abort()
+            line = self._read_line()
+            if line is None:
+                continue
+            if line == "PLISTEND":
+                return params
+            if line.startswith("PVAL,"):
+                try:
+                    _, name, value = line.split(",")
+                    params[name] = float(value)
+                except ValueError as e:
+                    raise MobileBaseError(f"broken PVAL line: {line!r}") from e
+                deadline = time.monotonic() + timeout_s
+        raise MobileBaseError(f"PGET: PLISTEND not received ({len(params)} params)")
 
     def set_param(self, name: str, value: float) -> None:
         """パラメータを RAM 上で即時変更する(NVSには保存しない、送りっぱなし)。"""

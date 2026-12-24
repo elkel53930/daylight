@@ -99,6 +99,25 @@ class RobosweepConfig:
     battery_min_v: float = 6.5             # 電圧下限（既存 state_machine の値）
     map_ingest_interval_s: float = 1.0     # Eiffel 地図取り込み間隔（負荷対策）
 
+    # --- 実機アプリ（robosweep_app.py / tools/） ---
+    port: str = "/dev/ttyUSB0"
+    baud: int = 3000000
+    command_timeout_s: float = 10.0        # 走行コマンドの DONE 待ち
+    drive_speed_mmps: float = 300.0        # micromouse の探索速度と同じ
+    drive_accel_mmps2: float = 1000.0
+    # 指令距離の倍率。1セル走らせた実測が 180mm に足りなければ 180/実測 にする
+    # （ファームの WHEEL_DIAMETER と実機のずれを当日その場で吸収するため）。
+    drive_distance_scale: float = 1.0
+    # セル中心・正対で読む値のしきい値。micromouse.yaml（セル境界で読む値）
+    # とは別物なので流用しないこと。前壁は、すぐ前の壁で 800〜890、
+    # 1セル先の壁でも約 188 出る実測があり、その間に置く。
+    wall_left_threshold: int = 100
+    wall_right_threshold: int = 100
+    wall_front_threshold: int = 500
+    sensor_max_consecutive_failures: int = 5
+    map_wait_s: float = 8.0                # 開始後、最初の地図確定を待つ上限
+    log_dir: str = str(Path(__file__).parent / "logs")
+
     @classmethod
     def load(cls, path: Optional[Path] = None) -> "RobosweepConfig":
         """YAML から読み込む。ファイルが無ければ既定値。

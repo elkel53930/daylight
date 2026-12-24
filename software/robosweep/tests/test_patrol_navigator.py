@@ -2,8 +2,8 @@ import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent.parent))
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "micromouse"))
+sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config import RobosweepConfig
 from field_map import FieldMap

@@ -1,0 +1,30 @@
+# ロボスイープ設定の例。robosweep.yaml にコピーして編集する（コピー先は git 管理外）。
+# 全項目と既定値は config.py の RobosweepConfig を参照。未知のキーはエラーになる。
+
+# --- Eiffel 接続先 ---
+# name は変えないこと（ログ・担当領域の対応に使う）。host だけ実際の値にする。
+# 参考: 2026-08-30 時点の実機は1号機 172.20.10.4 / 2号機 172.20.10.5。
+# どちらが南西・北西かは tools/eiffel_check.py で確かめる。
+eiffel_endpoints:
+  - {name: eiffel_sw, host: 172.20.10.4, port: 5000, mirror_axis: ""}
+  - {name: eiffel_nw, host: 172.20.10.5, port: 5000, mirror_axis: row}
+eiffel_http_timeout_s: 0.3
+
+# --- スタート姿勢（0=東、90=北、180=西、270=南） ---
+start_cell: [0, 8]
+start_heading_deg: 90.0
+
+# --- 走行 ---
+drive_speed_mmps: 300.0
+drive_accel_mmps2: 1000.0
+drive_distance_scale: 1.0     # 180 / (1セル指令で実際に進んだ mm)
+
+# --- 壁しきい値（セル中心・正対で測る。micromouse.yaml の値は流用しない） ---
+wall_left_threshold: 100
+wall_right_threshold: 100
+wall_front_threshold: 500
+
+# --- 時間・安全 ---
+match_duration_s: 300.0
+gcal_interval_s: 30.0
+battery_min_v: 6.5

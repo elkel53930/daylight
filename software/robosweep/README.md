@@ -12,7 +12,9 @@
 ダイナミクス・Eiffel 観測モデル・機体センサ観測モデル・最小の
 競技ループ（M2）、競技状態機械・ボール追跡・閉ループ接近・投擲判定・
 モンテカルロ評価（M3）、直線境界・飛距離1セル前提への修正と
-感度評価によるパラメータ調整（M4）。実機統合（robosweep_app.py）は M6。
+感度評価によるパラメータ調整（M4）に加え、実機テスト用の記録ツールと
+実機アプリの骨格（`robosweep_app.py`、回収・投擲はまだ無い）がある。
+実機への配置と当日の手順は [DEPLOY.md](DEPLOY.md) を参照。
 
 ## モジュール
 
@@ -28,6 +30,47 @@
 | `thrower.py` | 投擲可否判定（境界隣接・確定壁・正対±10度・方向コーンの場外回避・相手奥行き・保持確認）と投擲位置選定、保持状態管理（単発の ball_raw 低下では落下にしない） |
 | `mission.py` | 競技状態機械（11状態）。観測 `RobotObservation` を受けて動作 `Action` を返すハード非依存設計で、実機アダプタとシミュレータで共用する。Eiffel 割り込み、途絶時フォールバック、処理予算45秒、残り時間方針、停止機会の定期 GCAL、異常時縮退を含む |
 
+### 実機アプリ `robosweep_app.py`
+
+準備（GCAL）→ 開始 → Eiffel 接続・地図取得 → ボール直行／巡回 → 終了。
+1セルごとに停止して前壁を確かめながら進み、ボールの1セル手前で正対して
+知らせる。`mission.py` の状態機械はまだ使っていない（カメラとアームを
+つなぐ段階で接続する）。判断の理由はファイル冒頭のコメントにある。
+
+```bash
+python3 robosweep_app.py                              # 実機
+python3 robosweep_app.py --duration 30                # 短い走行
+python3 robosweep_app.py --sim 1 --no-ui --autostart  # ハードなし（1 はシード）
+```
+
+ホーム画面から起動するには `/etc/robot-ui/applications.yaml` に追記する
+（`default_app` のコード変更・再起動は不要）:
+
+```yaml
+  - name: RoboSweep
+    command:
+      - /home/k-iida/dev/daylight/software/venv/bin/python3
+      - /home/k-iida/dev/daylight-robosweep/software/robosweep/robosweep_app.py
+    priority: 20
+```
+
+UI へは priority=20 で接続する。R で準備と開始、L で中断と終了。終了すると
+UI を手放し、ホーム画面へ戻る。走行中にボタンを読めなくなったときも止まる。
+
+設定は `config/robosweep.yaml.example` を `config/robosweep.yaml` にコピーして
+編集する。
+
+### tools/（実機テストの記録）
+
+どれもモータを回さない。保存先は `logs/`（git 管理外）。
+
+| ファイル | 内容 |
+|---|---|
+| `tools/gyro_drift.py` | 静止中の `odo_ang` の傾き [dps] を GCAL の前後で比べる |
+| `tools/pget_dump.py` | mob の全パラメータを JSON に保存する |
+| `tools/eiffel_check.py` | Eiffel 2台の応答・座標変換・遅延を確かめ、生データを残す |
+| `tools/session_log.py` | 通し運転のログ（時刻・状態・ボール数）。アプリが内部で使うほか、単体で記録・集計できる |
+
 ### sim/（M2 シミュレータ）
 
 座標系は全体で統一: col=x（東+、0..15）、row=y（北+、0..15）、
@@ -42,6 +85,7 @@
 | `sim/eiffel_sim.py` | Eiffel 観測モデル。真値から実機と同じ `status.json` 形式を各台のローカル座標で生成（鏡像変換はクライアント側が行う）。壁誤検出・見落とし（部分壁は誤判定率UP、時間相関あり）、ボール誤帰属・遮蔽見落とし・誤検出、`yellow_frac` 擬似生成、5FPSサンプリング、通信遅延、台ごとの途絶注入（途絶中 fetcher は例外）。ノイズ係数は dataclass で、ゼロにすれば完全観測 |
 | `sim/observation.py` | 機体センサ観測モデル。壁センサ（左/前/右、部分壁は誤判定率UP）、カメラ（画角約102度、方位ノイズ σ0.2度級、距離ノイズは距離の2乗比例）、ジャイロ（ドリフト蓄積、静止時 GCAL で bias リセット・積分角度保持） |
 | `sim/montecarlo.py` | モンテカルロ実行と評価指標。mission 状態機械を環境（移動・回収確率・投擲分散・着弾・途絶注入・ジャイロドリフト）で駆動し、得点差（5回判定）・自陣ボール時間平均・回収/投擲・場外/越境・発見遅れ・処理時間を集計する。CLI 付き |
+| `sim/app_sim.py` | `robosweep_app.py` を仮想時計・仮想機体・仮想 Eiffel で動かす（`--sim` とテスト用）。壁を突き抜けると例外になる |
 | `sim/sim_base.py` | 最小の競技ループ。上記と M1（EiffelClient / FieldMap / PatrolPolicy / Navigator）を接続しセル単位で移動。Eiffel 正常時はボール直行、ボールが無ければ死角（担当領域外）の補完巡回、片側途絶は生存側で継続、両側途絶（鮮度LOST）でフォールバック巡回（`unknown_as_open=True`）へ切り替わり、復帰で直行へ戻る。ボールセル到達で回収済みとして除去（接近・投擲の詳細は M3）。実行ログ（時刻・モード・目標・理由・鮮度）を返す |
 
 シミュレーションの実行例（`software/robosweep/` で）:
