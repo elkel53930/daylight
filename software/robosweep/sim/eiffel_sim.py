@@ -193,7 +193,15 @@ class EiffelSim:
         self._capture_due_snapshots(unit, now)
         if self.is_outage(unit_name, now):
             raise ConnectionError(f"eiffel outage (simulated): {unit_name}")
-        return copy.deepcopy(self._select_snapshot(unit, now))
+        # deepcopy は重い（モンテカルロの支配項）ため、トップレベルと
+        # リストだけ複製する。cells/balls の dict は読み取り専用として
+        # 扱うこと（eiffel_client は変換時に複製する）。
+        status = self._select_snapshot(unit, now)
+        return {
+            **status,
+            "balls": list(status.get("balls") or []),
+            "cells": list(status.get("cells") or []),
+        }
 
     # ---- サンプリング・遅延 ----
 

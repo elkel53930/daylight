@@ -71,6 +71,21 @@ class RobosweepConfig:
     match_duration_s: float = 300.0
     ball_budget_s: float = 45.0            # ボール1個の処理時間予算
 
+    # --- 状態機械（mission.py、設計案 第3節） ---
+    mission_auto_start: bool = False       # シミュレーションでは True にする
+    start_heading_deg: float = 90.0        # ゲート方向（未確認。0=東、反時計回り正）
+    gcal_interval_s: float = 30.0          # 停止機会での GCAL 間隔
+    patrol_wait_age_s: float = 5.0         # 未確認時間がこれ未満なら巡回せず待機
+    ball_suppress_s: float = 20.0          # 諦めたボールセルの再追跡抑制時間
+    approach_max_steps: int = 12           # 閉ループ接近の最大ステップ数
+    approach_search_turns: int = 2         # 見失い時の再撮影旋回上限
+    pickup_max_retries: int = 2            # 回収失敗のリトライ上限
+    recover_max_failures: int = 3          # 連続復帰失敗で SAFE_STOP
+    no_new_approach_remaining_s: float = 30.0  # 残りこれ未満は新規接近しない
+    throw_now_remaining_s: float = 10.0    # 残りこれ未満は条件成立で即投擲
+    battery_min_v: float = 6.5             # 電圧下限（既存 state_machine の値）
+    map_ingest_interval_s: float = 1.0     # Eiffel 地図取り込み間隔（負荷対策）
+
     @classmethod
     def load(cls, path: Optional[Path] = None) -> "RobosweepConfig":
         """YAML から読み込む。ファイルが無ければ既定値。
