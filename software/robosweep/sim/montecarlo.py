@@ -72,8 +72,8 @@ from observation import (  # noqa: E402
 _DIR_VECTORS = {"N": (0, 1), "E": (1, 0), "S": (0, -1), "W": (-1, 0)}
 _HEADING_DEG = {"E": 0.0, "N": 90.0, "W": 180.0, "S": 270.0}
 _COVERAGE = {
-    "eiffel_sw": [(c, r) for r in range(8) for c in range(0, 8)],
-    "eiffel_se": [(c, r) for r in range(8) for c in range(8, 16)],
+    "eiffel_sw": [(c, r) for r in range(0, 8) for c in range(0, 8)],
+    "eiffel_nw": [(c, r) for r in range(8, 16) for c in range(0, 8)],
 }
 
 
@@ -100,9 +100,10 @@ class MatchConfig:
     throw_duration_s: float = 1.0
     gcal_duration_s: float = 0.5
     drop_rate_per_s: float = 0.001
-    throw_distance_mean_mm: float = 540.0
-    throw_distance_sigma_mm: float = 130.0
-    throw_direction_sigma_deg: float = 6.0
+    # 飛距離は1セル分（2026-12-24 本人）。ばらつきは仮置き。
+    throw_distance_mean_mm: float = 180.0
+    throw_distance_sigma_mm: float = 45.0
+    throw_direction_sigma_deg: float = 8.0
     ball_raw_adc_error_prob: float = 0.02
     field_params: FieldGenParams = field(default_factory=FieldGenParams)
     eiffel_params: EiffelNoiseParams = field(default_factory=EiffelNoiseParams)
@@ -126,6 +127,8 @@ class MatchResult:
     pickup_success_rate: float
     throws: int
     throw_opponent_landings: int
+    throw_adjacent_landings: int  # 境界隣接セル（相手がすぐ拾える位置）への着弾
+    throw_landing_depth_avg_mm: Optional[float]
     throw_own_returns: int
     out_of_bounds: int
     crossings: int
@@ -289,6 +292,8 @@ class MatchEnvironment:
         self._in_opponent = False
         self.dropped = 0
         self.throw_opponent_landings = 0
+        self.throw_adjacent_landings = 0
+        self._throw_landing_depths: List[float] = []
         self.throw_own_returns = 0
         self._own_integral = 0.0
         self._match_elapsed = 0.0
@@ -314,6 +319,12 @@ class MatchEnvironment:
             )
             return times
         return [t for t in cfg.judge_times_s if t <= cfg.duration_s]
+
+    def _set_heading(self, heading_deg: float) -> None:
+        """真方位を変更し、旋回分をジャイロモデルへも反映する。"""
+        delta = _wrap_deg(heading_deg - self.heading_deg)
+        self.heading_deg = heading_deg
+        self.gyro.rotate(delta)
 
     def robot_cell(self) -> Cell:
         return self.field.cell_of_mm(self.robot_x, self.robot_y)
@@ -347,7 +358,11 @@ class MatchEnvironment:
             self._action_remaining_s = cfg.throw_duration_s
             return
         if action.kind == "turn_to":
-            target_est = action.heading_deg or self.heading_deg
+            target_est = (
+                action.heading_deg
+                if action.heading_deg is not None
+                else self.heading_deg
+            )  # 0.0（東）は有効な目標方位なので or で落とさない
             # 推定方位が目標になるよう真方位を回す（ジャイロ誤差ぶんずれる）。
             target_true = target_est - self.gyro.error_deg
             diff = _wrap_deg(target_true - self.heading_deg)
@@ -433,7 +448,7 @@ class MatchEnvironment:
         ):
             # 真の壁・相手陣地には入らない。接触として失敗し、
             # 壁観測で地図へ真値を反映させる（その方向を向いた扱い）。
-            self.heading_deg = _HEADING_DEG[direction]
+            self._set_heading(_HEADING_DEG[direction])
             self._waypoints = []
             self._action_remaining_s = 0.2
             self._done_error = "blocked"
@@ -442,7 +457,7 @@ class MatchEnvironment:
         duration = cfg.cell_move_s
         if _nearest_cardinal(self.heading_deg) != direction:
             duration += cfg.turn_s
-        self.heading_deg = _HEADING_DEG[direction]
+        self._set_heading(_HEADING_DEG[direction])
         self._segment_from = (self.robot_x, self.robot_y)
         self._segment_to = (target_x, target_y)
         self._segment_total_s = duration
@@ -618,6 +633,12 @@ class MatchEnvironment:
         if cell in self.field.opponent_cells:
             self.opponent_balls += 1
             self.throw_opponent_landings += 1
+            # 境界線（col7/8間 = x=1440mm）からの奥行き。飛距離1セルでは
+            # 隣セル（col8）に落ちるのが通常で、相手がすぐ拾い返せる。
+            depth_mm = land_x - (self.field.size // 2) * self.field.cell_mm
+            self._throw_landing_depths.append(depth_mm)
+            if cell[0] == self.field.size // 2:
+                self.throw_adjacent_landings += 1
             return
         # 自陣に戻ってきたボールは再び回収対象になる。
         ball = self.ball_world.add_ball(
@@ -781,6 +802,11 @@ class MatchEnvironment:
             ),
             throws=stats["throws"],
             throw_opponent_landings=self.throw_opponent_landings,
+            throw_adjacent_landings=self.throw_adjacent_landings,
+            throw_landing_depth_avg_mm=(
+                statistics.mean(self._throw_landing_depths)
+                if self._throw_landing_depths else None
+            ),
             throw_own_returns=self.throw_own_returns,
             out_of_bounds=self.out_of_bounds,
             crossings=self.crossings,
@@ -892,6 +918,7 @@ def run_montecarlo(
         ),
         "throws_mean": mean_of("throws"),
         "throw_opponent_landings_mean": mean_of("throw_opponent_landings"),
+        "throw_adjacent_landings_mean": mean_of("throw_adjacent_landings"),
         "throw_own_returns_mean": mean_of("throw_own_returns"),
         "out_of_bounds_total": float(sum(r.out_of_bounds for r in results)),
         "crossings_total": float(sum(r.crossings for r in results)),

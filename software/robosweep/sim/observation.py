@@ -290,6 +290,16 @@ class GyroModel:
         self._bias_deg_s += self.params.bias_growth_deg_s2 * dt
         self.time_s += dt
 
+    def rotate(self, delta_deg: float) -> None:
+        """真方位の即時変化（セル移動の旋回等）を真値・推定値へ反映する。
+
+        セル中心間移動では方位が方位角へスナップするが、実機では
+        旋回としてジャイロにも現れる。これを反映しないと推定方位
+        誤差に旋回分が混入し、旋回指令が収束しなくなる。
+        """
+        self._true_angle_deg += delta_deg
+        self._estimated_angle_deg += delta_deg
+
     def gcal(self, *, stationary: bool) -> bool:
         """ジャイロキャリブレーション。静止時のみ有効。
 

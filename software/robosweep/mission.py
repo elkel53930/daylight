@@ -37,7 +37,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from maze import Direction, Pose  # noqa: E402
 
-from approach import ApproachController  # noqa: E402
+from approach import ApproachController, ApproachParams  # noqa: E402
 from ball_tracker import BallTracker  # noqa: E402
 from config import RobosweepConfig  # noqa: E402
 from eiffel_client import Freshness  # noqa: E402
@@ -55,8 +55,8 @@ _DIR_HEADING_DEG = {
 
 # Eiffel 担当領域（全体座標）。eiffel_sim.UNITS / 設計案 第2.4節と対応。
 _EIFFEL_COVERAGE = {
-    "eiffel_sw": [(c, r) for r in range(8) for c in range(0, 8)],
-    "eiffel_se": [(c, r) for r in range(8) for c in range(8, 16)],
+    "eiffel_sw": [(c, r) for r in range(0, 8) for c in range(0, 8)],
+    "eiffel_nw": [(c, r) for r in range(8, 16) for c in range(0, 8)],
 }
 
 
@@ -153,8 +153,17 @@ class Mission:
         )
         self.navigator = navigator or Navigator(self.field_map)
         self.patrol = patrol or PatrolPolicy(cfg)
-        self.tracker = tracker or BallTracker(cell_size_mm=cfg.cell_size_mm)
-        self.approach = approach or ApproachController()
+        self.tracker = tracker or BallTracker(
+            cell_size_mm=cfg.cell_size_mm,
+            age_bonus_mm_per_s=cfg.ball_age_bonus_mm_per_s,
+            age_bonus_cap_mm=cfg.ball_age_bonus_cap_mm,
+        )
+        self.approach = approach or ApproachController(
+            ApproachParams(
+                lateral_tol_mm=cfg.approach_lateral_tol_mm,
+                longitudinal_tol_mm=cfg.approach_longitudinal_tol_mm,
+            )
+        )
         self.thrower = thrower or Thrower(cell_size_mm=cfg.cell_size_mm)
         self.hold = hold or HoldManager()
         # eiffel は EiffelClient 互換（poll_once_all / latest_balls /
@@ -193,6 +202,7 @@ class Mission:
         self._target_started_at: float = 0.0
         self._approach_steps: int = 0
         self._search_turns: int = 0
+        self._approach_resets: int = 0
         self._pickup_retries: int = 0
         self._backoff_pending: bool = False
         self._consecutive_failures: int = 0
@@ -634,6 +644,7 @@ class Mission:
                     self._target_track_id = cand.track_id
                     self._target_started_at = now
                     self._pickup_retries = 0
+                    self._approach_resets = 0
                     self.tracker.set_state(cand.track_id, "approaching")
                 if cand.cell == obs.cell:
                     self._set_state(now, MissionState.APPROACH)
@@ -727,12 +738,30 @@ class Mission:
                 return self._issue(
                     now, "turn_to", heading_deg=target % 360.0
                 )
+            # Eiffel が最近まで見ているなら、ボールはそこにある。
+            # 諦めて抑制する前に、セル中心へ寄せ直して再接近する
+            # （カメラ死角・遮蔽で見失っただけの可能性が高い）。
+            eiffel_fresh = (
+                track.last_eiffel_seen is not None
+                and now - track.last_eiffel_seen <= 3.0
+            )
+            if eiffel_fresh and self._approach_resets < 2:
+                self._approach_resets += 1
+                self._search_turns = 0
+                self._approach_steps = 0
+                self._record(now, "ball_lost_reposition", f"cell={track.cell}")
+                if track.cell == obs.cell:
+                    return self._issue(
+                        now, "move_forward", move_mm=-90.0
+                    )
+                self._move_purpose = "ball"
+                self._move_target = track.cell
+                self._set_state(now, MissionState.PATROL)
+                return self._issue(
+                    now, "move_to_cell", cell=track.cell,
+                    unknown_as_open=False,
+                )
             self._record(now, "ball_lost")
-            self._give_up_target(now, obs)
-            return self._decide_patrol(now, obs)
-
-        if self._approach_steps >= cfg.approach_max_steps:
-            self._record(now, "approach_not_converged")
             self._give_up_target(now, obs)
             return self._decide_patrol(now, obs)
 
@@ -740,6 +769,21 @@ class Mission:
             obs.x_mm, obs.y_mm, obs.heading_deg,
             track.x_mm, track.y_mm, field_map=self.field_map,
         )
+        if self._approach_steps >= cfg.approach_max_steps:
+            # 収束し切らなくても十分近ければ、諦めるより回収を試す
+            # （吸引は多少のずれを許容する前提。係数はベンチ実測で更新）。
+            if (
+                getattr(plan, "distance_mm", 1e9) <= 280.0
+                and abs(getattr(plan, "lateral_mm", 1e9)) <= 80.0
+                and abs(getattr(plan, "longitudinal_mm", 1e9)) <= 100.0
+            ):
+                self._record(now, "approach_close_pickup")
+                self._set_state(now, MissionState.PICKUP)
+                return self._decide(now, obs)
+            self._record(now, "approach_not_converged")
+            self._give_up_target(now, obs)
+            return self._decide_patrol(now, obs)
+
         if plan.kind == "aligned":
             self._set_state(now, MissionState.PICKUP)
             return self._decide(now, obs)

@@ -19,15 +19,24 @@ DEFAULT_CONFIG_PATH = Path(__file__).parent / "config" / "robosweep.yaml"
 class EiffelEndpoint:
     """Eiffel 1台分の接続先と座標系。
 
-    mirrored=True は (16,0) 側（北西向き）で、ローカル座標を全体座標へ
-    鏡像変換する（col' = 15 - col、壁の東西入替）。変換の正しさは実機で
-    検証するまで確定扱いしない（設計案 第2.4節）。
+    座標系（2026-12-24 本人訂正で確定した前提）:
+    自陣地は西半分 col0-7 / row0-15（8x16長方形）、境界は col7/8 間の
+    直線で全面壁、投擲は東向きに壁越しで隣セル（col8）へ入れる。
+    Eiffel 2台は自陣地の南西隅 (0,0) と北西隅 (0,16) に置き、各8x8で
+    自陣地を覆う。mirror_axis="row" は北西側で、ローカル座標を
+    row' = 15 - row と鏡像変換し壁の南北を入れ替える。
+    本人の「(16,0) 側」という表記との対応（軸の取り方）は実機確認が
+    必要で、変換の正しさは確定扱いしない（設計案 第2.4節）。
     """
 
     name: str
     host: str
     port: int = 5000
-    mirrored: bool = False
+    mirror_axis: str = ""  # "" / "col" / "row"
+
+    @property
+    def mirrored(self) -> bool:
+        return bool(self.mirror_axis)
 
     @property
     def status_url(self) -> str:
@@ -38,8 +47,8 @@ def _default_endpoints() -> List[EiffelEndpoint]:
     # IP アドレス割当方式（固定IP / mDNS / DHCP）は未決のため、
     # ホスト名はプレースホルダ。実機では config/robosweep.yaml で上書きする。
     return [
-        EiffelEndpoint(name="eiffel_sw", host="eiffel-sw.local", mirrored=False),
-        EiffelEndpoint(name="eiffel_se", host="eiffel-se.local", mirrored=True),
+        EiffelEndpoint(name="eiffel_sw", host="eiffel-sw.local", mirror_axis=""),
+        EiffelEndpoint(name="eiffel_nw", host="eiffel-nw.local", mirror_axis="row"),
     ]
 
 
@@ -75,10 +84,14 @@ class RobosweepConfig:
     mission_auto_start: bool = False       # シミュレーションでは True にする
     start_heading_deg: float = 90.0        # ゲート方向（未確認。0=東、反時計回り正）
     gcal_interval_s: float = 30.0          # 停止機会での GCAL 間隔
-    patrol_wait_age_s: float = 5.0         # 未確認時間がこれ未満なら巡回せず待機
+    patrol_wait_age_s: float = 0.0         # 未確認時間がこれ未満なら巡回せず待機
     ball_suppress_s: float = 20.0          # 諦めたボールセルの再追跡抑制時間
-    approach_max_steps: int = 12           # 閉ループ接近の最大ステップ数
+    approach_max_steps: int = 8           # 閉ループ接近の最大ステップ数
     approach_search_turns: int = 2         # 見失い時の再撮影旋回上限
+    approach_lateral_tol_mm: float = 35.0  # 整列の横ずれ許容（M4調整）
+    approach_longitudinal_tol_mm: float = 45.0  # 整列の前後ずれ許容
+    ball_age_bonus_mm_per_s: float = 5.0   # 候補優先度の滞留ボーナス
+    ball_age_bonus_cap_mm: float = 300.0
     pickup_max_retries: int = 2            # 回収失敗のリトライ上限
     recover_max_failures: int = 3          # 連続復帰失敗で SAFE_STOP
     no_new_approach_remaining_s: float = 30.0  # 残りこれ未満は新規接近しない

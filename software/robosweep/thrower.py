@@ -38,11 +38,24 @@ _DIRECTION_HEADING_DEG = {
 
 @dataclass
 class ThrowParams:
+    """投擲パラメータ。
+
+    飛距離は1セル分しかない（2026-12-24 本人）。境界に隣接する
+    自陣セル中心から投げて、境界の向こうの隣セル中心付近に落ちる
+    のが限界で、相手陣地の奥へは届かない。ばらつきは仮置きで
+    ベンチ実測で差し替える。
+    """
+
     heading_tol_deg: float = 10.0        # 境界壁への正対許容（設計7.2）
-    cone_half_angle_deg: float = 15.0    # 方向分散コーンの半角
-    throw_range_mm: float = 900.0        # ボールが飛びうる最大距離の目安
-    min_opponent_depth_mm: float = 360.0  # 相手陣地の奥行き下限（中心レイ。M4で感度評価）
-    cone_edge_min_depth_mm: float = 180.0  # コーン端レイの奥行き下限
+    cone_half_angle_deg: float = 25.0    # 方向分散コーンの半角（端の行を除外する安全側）
+    throw_distance_mean_mm: float = 180.0  # 飛距離平均（1セル分）
+    throw_distance_sigma_mm: float = 45.0  # 飛距離ばらつき（仮置き）
+    # 場外判定に使う最大飛距離の目安（平均+3sigma）。
+    throw_range_mm: float = 315.0
+    # 着弾中心が境界を越えるために必要な相手奥行きの下限。
+    # 隣セル（奥行き180mm）で足りるため、旧360mm前提は廃止。
+    min_opponent_depth_mm: float = 90.0
+    cone_edge_min_depth_mm: float = 45.0  # コーン端レイの奥行き下限
     hold_timeout_s: float = 60.0         # 保持時間の上限（設計7.4）
     drop_confirm_count: int = 2          # 落下判定に要る連続低下回数
     ball_raw_threshold: int = 100        # ball_raw の保持判定しきい値
@@ -291,8 +304,9 @@ class Thrower:
         """境界セル候補から最良の (セル, 方位, スコア) を選ぶ。
 
         スコア（コスト）= 移動距離（distance_map、unknown_as_open=False
-        の安全側経路）- 奥行きボーナス（奥行きの半分、throw_range_mm
-        で頭打ち）。小さいほど良い。到達不能・候補なしは None。
+        の安全側経路）[mm換算]。飛距離1セルでは相手奥行きの深さに
+        意味がない（隣セルにしか届かない）ため、最も近い境界セルを
+        選ぶ。到達不能・候補なしは None。
         excluded は除外するセルの集合（(セル, 方位) 形式も可）。
         """
         excluded_cells = set()
@@ -329,8 +343,7 @@ class Thrower:
                 if not decision.ok:
                     continue
                 depth = self.opponent_depth_mm(field_map, cell, direction)
-                bonus = 0.5 * min(depth, self.params.throw_range_mm)
-                score = dist_cells * self.cell_size_mm - bonus
+                score = dist_cells * self.cell_size_mm
                 entry = (score, dist_cells, -depth, cell, direction, depth)
                 if best is None or entry < best:
                     best = entry

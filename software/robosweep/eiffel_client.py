@@ -13,10 +13,14 @@ GET /status.json が次を返す（スキャンは5FPS）:
 本モジュールはこれをポーリングし、全体座標（col=x 東+、row=y 北+、
 0〜15）へ変換して統合する（設計案 第2.4節）:
 
-- (0,0) 側（北東向き）: ローカル座標がそのまま全体座標。
-- (16,0) 側（北西向き）: 鏡像変換 col' = 15 - col、row' = row。
-  壁の東西も入れ替える（ローカル E ↔ 全体 W、ローカル W ↔ 全体 E）。
-  この変換は実機検証まで確定扱いしない。
+- 南西隅 (0,0) 側（北東向き）: ローカル座標がそのまま全体座標
+  （担当 col0-7 / row0-7）。
+- 北西隅 (0,16) 側（南東向き）: 鏡像変換 row' = 15 - row、col' = col。
+  壁の南北も入れ替える（ローカル N ↔ 全体 S、ローカル S ↔ 全体 N）。
+  担当は col0-7 / row8-15 で、2台で自陣地（西半分8x16）を覆う。
+  この変換は実機検証まで確定扱いしない（本人の (16,0) 表記との
+  対応確認が必要）。mirror_axis="col"（col' = 15 - col、東西入替）も
+  旧配置用に残す。
 
 鮮度は「新規観測（last_update が前回と異なる応答）の受信時刻」で管理し、
 正常（1秒以内）／劣化（1〜3秒）／途絶（3秒超）の3段階で判定する。
@@ -80,35 +84,45 @@ class EiffelObservation:
     cells: List[dict] = field(default_factory=list)  # field_map 取り込み形式
 
 
-def transform_ball(ball: dict, *, mirrored: bool, field_size: int, source: str) -> BallCell:
-    """ボールセルを全体座標へ変換する。"""
-    col, row = int(ball["col"]), int(ball["row"])
+def _axis(mirrored) -> str:
+    """mirrored 引数（bool 旧形式 / 軸文字列）を軸名へ正規化する。"""
+    if mirrored is True:
+        return "col"
     if mirrored:
+        return str(mirrored)
+    return ""
+
+
+def transform_ball(ball: dict, *, mirrored, field_size: int, source: str) -> BallCell:
+    """ボールセルを全体座標へ変換する。mirrored は軸名（"" / "col" / "row"）。"""
+    col, row = int(ball["col"]), int(ball["row"])
+    axis = _axis(mirrored)
+    if axis == "col":
         col = (field_size - 1) - col
+    elif axis == "row":
+        row = (field_size - 1) - row
     return BallCell(
         col=col, row=row, yellow_frac=float(ball.get("yellow_frac", 0.0)), source=source
     )
 
 
-def transform_cell(cell: dict, *, mirrored: bool, field_size: int) -> dict:
-    """壁セルを全体座標へ変換する。鏡像側は壁の東西も入れ替える。"""
+def transform_cell(cell: dict, *, mirrored, field_size: int) -> dict:
+    """壁セルを全体座標へ変換する。鏡像側は壁の向きも入れ替える。"""
     col, row = int(cell["col"]), int(cell["row"])
     walls = dict(cell.get("walls") or {})
     valid = dict(cell.get("walls_valid") or {})
-    if mirrored:
+    axis = _axis(mirrored)
+    if axis == "col":
         col = (field_size - 1) - col
-        walls = {
-            "N": walls.get("N", False),
-            "S": walls.get("S", False),
-            "E": walls.get("W", False),
-            "W": walls.get("E", False),
-        }
-        valid = {
-            "N": valid.get("N", False),
-            "S": valid.get("S", False),
-            "E": valid.get("W", False),
-            "W": valid.get("E", False),
-        }
+        swap = {"N": "N", "S": "S", "E": "W", "W": "E"}
+    elif axis == "row":
+        row = (field_size - 1) - row
+        swap = {"N": "S", "S": "N", "E": "E", "W": "W"}
+    else:
+        swap = None
+    if swap:
+        walls = {d: walls.get(swap[d], False) for d in "NESW"}
+        valid = {d: valid.get(swap[d], False) for d in "NESW"}
     return {"col": col, "row": row, "walls": walls, "walls_valid": valid}
 
 
@@ -178,7 +192,7 @@ class EiffelUnit:
                 balls=[
                     transform_ball(
                         b,
-                        mirrored=self.endpoint.mirrored,
+                        mirrored=self.endpoint.mirror_axis,
                         field_size=self.field_size,
                         source=self.name,
                     )
@@ -186,7 +200,7 @@ class EiffelUnit:
                 ],
                 cells=[
                     transform_cell(
-                        c, mirrored=self.endpoint.mirrored, field_size=self.field_size
+                        c, mirrored=self.endpoint.mirror_axis, field_size=self.field_size
                     )
                     for c in data.get("cells") or []
                 ],

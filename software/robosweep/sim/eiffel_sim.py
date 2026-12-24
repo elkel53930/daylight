@@ -2,16 +2,19 @@
 
 設計案 第6.4節。真の壁配置・ボール連続座標から、実機と同じ形式の
 status.json を各 Eiffel の「ローカル座標」で生成する。座標変換
-（(16,0) 側の鏡像 col'=15-col、壁東西入替）は M1 eiffel_client 側が
+（北西側の鏡像 row'=15-row、壁南北入替）は eiffel_client 側が
 行うため、ここでは逆変換してローカル座標で出す:
 
-- eiffel_sw（(0,0) 側、北東向き）: 担当は全体 col0-7 / row0-7。
+自陣地は西半分 col0-7 / row0-15（8x16、境界は col7/8 間の直線）。
+Eiffel 2台で自陣地を覆う:
+- eiffel_sw（南西隅 (0,0)、北東向き）: 担当は全体 col0-7 / row0-7。
   ローカル座標 = 全体座標そのまま。
-- eiffel_se（(16,0) 側、北西向き）: 担当は全体 col8-15 / row0-7。
-  ローカル col = 15 - 全体 col、ローカル row = 全体 row。
-  ローカル壁 E = 全体壁 W、ローカル壁 W = 全体壁 E（N/S はそのまま）。
+- eiffel_nw（北西隅 (0,16)、南東向き）: 担当は全体 col0-7 / row8-15。
+  ローカル col = 全体 col、ローカル row = 15 - 全体 row。
+  ローカル壁 N = 全体壁 S、ローカル壁 S = 全体壁 N（E/W はそのまま）。
   これは eiffel_client.transform_cell / transform_ball の逆変換であり、
   クライアントを通すと全体座標へ戻る（テストで固定する）。
+  本人の「(16,0) 側」表記との対応は実機確認が必要。
 
 再現する誤差要素（係数は EiffelNoiseParams で差し替え、全てゼロなら
 完全観測になる）:
@@ -54,12 +57,12 @@ Clock = Callable[[], float]
 BallProvider = Callable[[], Sequence[Tuple[int, float, float]]]
 RobotCellProvider = Callable[[], Optional[Cell]]
 
-# 台の定義: (名前, 鏡像か, 担当する全体 col 範囲)。row は両台とも 0..7。
+# 台の定義: (名前, 鏡像軸, 担当する全体 col 範囲, 担当する全体 row 範囲)。
 UNITS = (
-    ("eiffel_sw", False, range(0, 8)),
-    ("eiffel_se", True, range(8, 16)),
+    ("eiffel_sw", "", range(0, 8), range(0, 8)),
+    ("eiffel_nw", "row", range(0, 8), range(8, 16)),
 )
-COVERAGE_ROWS = range(0, 8)
+COVERAGE_COLS = range(0, 8)
 _EPOCH = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 
@@ -103,8 +106,9 @@ class EiffelNoiseParams:
 @dataclass
 class _UnitState:
     name: str
-    mirrored: bool
+    mirror_axis: str
     cols: range
+    rows: range
     # 辺ごとの誤り状態（時間相関用）: EdgeKey -> 前フレームで反転したか
     edge_flip_state: Dict[EdgeKey, bool] = field(default_factory=dict)
     # スナップショット履歴: [(sample_t, status_dict), ...]（遅延再現用）
@@ -136,8 +140,8 @@ class EiffelSim:
         self.rng = rng or random.Random(seed)
         self._url_to_unit = dict(url_to_unit or {})
         self._units: Dict[str, _UnitState] = {
-            name: _UnitState(name=name, mirrored=mirrored, cols=cols)
-            for name, mirrored, cols in UNITS
+            name: _UnitState(name=name, mirror_axis=axis, cols=cols, rows=rows)
+            for name, axis, cols, rows in UNITS
         }
 
     # ---- 途絶注入 ----
@@ -177,8 +181,8 @@ class EiffelSim:
 
     def _unit_from_url(self, url: str) -> str:
         lowered = url.lower()
-        if "eiffel_se" in lowered or "eiffel-se" in lowered:
-            return "eiffel_se"
+        if "eiffel_nw" in lowered or "eiffel-nw" in lowered:
+            return "eiffel_nw"
         if "eiffel_sw" in lowered or "eiffel-sw" in lowered:
             return "eiffel_sw"
         raise ValueError(f"cannot determine eiffel unit from url: {url}")
@@ -289,7 +293,7 @@ class EiffelSim:
             return frame_cache[key]
 
         cells = []
-        for row in COVERAGE_ROWS:
+        for row in unit.rows:
             for col in unit.cols:
                 # 全体座標での壁観測。
                 global_walls = {
@@ -299,27 +303,27 @@ class EiffelSim:
                     d: self.rng.random() >= self.params.walls_invalid_prob
                     for d in "NESW"
                 }
-                if unit.mirrored:
-                    local_col = (self.field.size - 1) - col
+                if unit.mirror_axis == "row":
+                    local_row = (self.field.size - 1) - row
                     walls = {
-                        "N": global_walls["N"],
-                        "S": global_walls["S"],
-                        "E": global_walls["W"],
-                        "W": global_walls["E"],
+                        "N": global_walls["S"],
+                        "S": global_walls["N"],
+                        "E": global_walls["E"],
+                        "W": global_walls["W"],
                     }
                     valid = {
-                        "N": global_valid["N"],
-                        "S": global_valid["S"],
-                        "E": global_valid["W"],
-                        "W": global_valid["E"],
+                        "N": global_valid["S"],
+                        "S": global_valid["N"],
+                        "E": global_valid["E"],
+                        "W": global_valid["W"],
                     }
                 else:
-                    local_col = col
+                    local_row = row
                     walls, valid = global_walls, global_valid
                 cells.append(
                     {
-                        "col": local_col,
-                        "row": row,
+                        "col": col,
+                        "row": local_row,
                         "walls": walls,
                         "walls_valid": valid,
                     }
@@ -353,7 +357,7 @@ class EiffelSim:
 
         for _ball_id, x_mm, y_mm in self._ball_provider():
             cell = self.field.cell_of_mm(x_mm, y_mm)
-            if cell[0] not in unit.cols or cell[1] not in COVERAGE_ROWS:
+            if cell[0] not in unit.cols or cell[1] not in unit.rows:
                 continue  # 担当領域外は見えない
             # 遮蔽・見落とし。
             miss_prob = p.ball_miss_prob
@@ -382,7 +386,7 @@ class EiffelSim:
             if straddle and self.rng.random() < p.ball_misattribute_prob:
                 candidate = self.rng.choice(straddle)
                 # 誤帰属先が担当領域外なら、その台では見失う扱い。
-                if candidate[0] in unit.cols and candidate[1] in COVERAGE_ROWS:
+                if candidate[0] in unit.cols and candidate[1] in unit.rows:
                     report_cell = candidate
                 else:
                     continue
@@ -393,15 +397,18 @@ class EiffelSim:
         # 誤検出（黄色い非ボール物体相当）。
         if self.rng.random() < p.ball_false_positive_prob:
             col = self.rng.choice(list(unit.cols))
-            row = self.rng.choice(list(COVERAGE_ROWS))
+            row = self.rng.choice(list(unit.rows))
             if (col, row) not in reported:
                 reported[(col, row)] = self.rng.uniform(0.01, 0.05)
 
         balls = []
         for (col, row), frac in sorted(reported.items()):
-            local_col = (self.field.size - 1) - col if unit.mirrored else col
+            local_row = (
+                (self.field.size - 1) - row
+                if unit.mirror_axis == "row" else row
+            )
             balls.append(
-                {"col": local_col, "row": row, "yellow_frac": frac}
+                {"col": col, "row": local_row, "yellow_frac": frac}
             )
         balls.sort(key=lambda b: (b["row"], b["col"]))
         return balls

@@ -1,10 +1,15 @@
 """ランダムフィールド生成（真の壁配置・陣地形状）。
 
-設計案 第6.1節。フィールドは16x16セル（1セル180mm）、中心点対称な
-2陣地（各128セル）に壁で物理的に分断される。スタートセル (0,8) は
-自陣地の四隅の一つ（西辺中央）で、Eiffel 2台は南半分
-（(0,0) 側 col0-7/row0-7、(16,0) 側 全体 col8-15/row0-7）を監視する。
-自陣地が南半分に収まらない部分（北への張り出し）は未確認領域になる。
+設計案 第6.1節。フィールドは16x16セル（1セル180mm）。陣地は
+左右半分（各8x16の長方形）で、境界線はまっすぐである
+（2026-12-24 本人訂正、競技写真）。座標系では自陣地を西半分
+col0-7 / row0-15、相手陣地を東半分 col8-15 とし、境界は
+col7/8 間の直線。境界沿いの壁は全面壁（開口なし）として扱い、
+投擲は境界に隣接する自陣セル（col7）から東向きに壁越しで
+隣セル（col8）へ入れる前提とする（飛距離は1セル分）。
+スタートセル (0,8) は自陣地西辺中央。Eiffel 2台は自陣地の
+南西隅 (0,0) と北西隅 (0,16) から各8x8（row0-7 / row8-15）を
+監視し、自陣地全体を覆う。
 
 座標系（M1 と統一）:
 - セル座標: col=x（東が+、0..15）、row=y（北が+、0..15）。
@@ -14,21 +19,8 @@
   水平辺 ("h", col, gy)（gy は格子線 y=0..16）、
   垂直辺 ("v", gx, row)（gx は格子線 x=0..16）。
 
-陣地形状の生成方式:
-列ごとに「自陣地の高さ h(x)」を持つ高さ関数で表す。セル (x,y) が
-自陣地なのは y < h(x) のとき。中心点対称の条件は h(15-x) = 16 - h(x)
-で、これにより自陣地はちょうど128セルになる。h(0)=9 と固定することで
-スタート (0,8) が自陣地に入り、(0,9) は相手陣地になるため (0,8) が
-自陣地の北西の隅になる。h は西半分（x=0..7）をランダムウォークで
-決め、東半分は対称性から決める。境界のうねり（北への張り出し量）は
-パラメータで調整できる。
-
-これは「自陣地はおおむね南半分で、北へ張り出す部分がありうる」という
-Eiffel 配置前提の形状族であり、任意形状の生成ではない。南辺に境界が
-接するような形状（自陣地が南辺の一部を欠く）は生成しない。
-
 壁の生成方式:
-- 外周と陣地境界（自陣地セルと相手陣地セルの間の辺）は全て壁。
+- 外周と陣地境界（col7/8 間の16辺）は全て全面壁。
   境界をまたぐ開放辺は無い（物理的分断）。
 - 自陣地内部の壁は迷路状に生成する。自陣地セルの隣接グラフの
   ランダム全域木を開放辺とし（全セル到達可能を保証）、木以外の辺は
@@ -141,9 +133,6 @@ class FieldGenParams:
 
     loop_open_ratio: float = 0.15     # 全域木以外の内部辺を開ける割合
     partial_ratio: float = 0.15       # 内部壁のうち部分壁にする割合
-    boundary_step: int = 1            # 境界高さ h のランダムウォーク歩幅上限
-    boundary_min_h: int = 3           # h の下限（南への食い込み上限）
-    boundary_max_h: int = 13          # h の上限（北への張り出し上限）
     partial_min_len: float = 0.4      # 部分壁区間の長さ下限（辺長比）
     partial_max_len: float = 0.8      # 部分壁区間の長さ上限（辺長比）
 
@@ -329,9 +318,10 @@ class Field:
 def validate(field_obj: Field) -> List[str]:
     """生成フィールドが規定条件を満たすか検証する。
 
-    条件: 自陣地128セル・中心点対称・スタート (0,8) が自陣地の隅・
-    境界分断（陣地をまたぐ開放辺なし）・自陣地内全セル到達可能・
-    壁全長60m以下・外周壁あり・壁配置の中心点対称。
+    条件: 自陣地128セル（西半分8x16長方形）・中心点対称・
+    スタート (0,8) が自陣地内・境界は直線で全面壁（陣地をまたぐ
+    開放辺なし）・自陣地内全セル到達可能・壁全長60m以下・
+    外周壁あり・壁配置の中心点対称。
     """
     errors: List[str] = []
     size = field_obj.size
@@ -350,8 +340,12 @@ def validate(field_obj: Field) -> List[str]:
             break
     if field_obj.start_cell not in own:
         errors.append(f"start cell {field_obj.start_cell} not in own territory")
-    if field_obj.start_cell not in field_obj.own_corners:
-        errors.append(f"start cell {field_obj.start_cell} is not an own corner")
+    # 境界直線化: 自陣地は西半分 col0-7 の長方形であること。
+    expected_own = {
+        (x, y) for x in range(size // 2) for y in range(size)
+    }
+    if own != expected_own:
+        errors.append("own territory is not the west-half 8x16 rectangle")
 
     # 境界分断: 陣地をまたぐ辺は全て壁。
     for key in field_obj.boundary_edges():
@@ -392,27 +386,6 @@ def validate(field_obj: Field) -> List[str]:
     return errors
 
 
-def _generate_heights(rng: random.Random, params: FieldGenParams) -> List[int]:
-    """列ごとの自陣地高さ h(x)。h(0)=9、h(15-x)=16-h(x)。"""
-    half = FIELD_SIZE // 2
-    heights = [0] * FIELD_SIZE
-    heights[0] = START_CELL[1] + 1  # (0,8) が自陣地の隅になる高さ9
-    for x in range(1, half):
-        step = rng.randint(-params.boundary_step, params.boundary_step)
-        # 中心付近で高さ8へ寄せる弱い復元力（極端な張り出しの抑制）。
-        if heights[x - 1] > 9 and rng.random() < 0.5:
-            step -= 1
-        elif heights[x - 1] < 7 and rng.random() < 0.5:
-            step += 1
-        heights[x] = max(
-            params.boundary_min_h,
-            min(params.boundary_max_h, heights[x - 1] + step),
-        )
-    for x in range(half):
-        heights[FIELD_SIZE - 1 - x] = FIELD_SIZE - heights[x]
-    return heights
-
-
 def generate_field(
     seed: int, params: Optional[FieldGenParams] = None
 ) -> Field:
@@ -421,9 +394,9 @@ def generate_field(
     rng = random.Random(seed)
     size = FIELD_SIZE
 
-    heights = _generate_heights(rng, params)
+    # 自陣地は西半分（8x16長方形）。境界は col7/8 間の直線。
     own: Set[Cell] = {
-        (x, y) for x in range(size) for y in range(heights[x])
+        (x, y) for x in range(size // 2) for y in range(size)
     }
 
     walls: Dict[EdgeKey, WallSegment] = {}

@@ -59,8 +59,8 @@ _LEFT = {"N": "W", "W": "S", "S": "E", "E": "N"}
 _RIGHT = {"N": "E", "E": "S", "S": "W", "W": "N"}
 # Eiffel 担当領域（全体座標）。eiffel_sim.UNITS と対応する。
 _COVERAGE = {
-    "eiffel_sw": [(c, r) for r in range(8) for c in range(0, 8)],
-    "eiffel_se": [(c, r) for r in range(8) for c in range(8, 16)],
+    "eiffel_sw": [(c, r) for r in range(0, 8) for c in range(0, 8)],
+    "eiffel_nw": [(c, r) for r in range(8, 16) for c in range(0, 8)],
 }
 
 

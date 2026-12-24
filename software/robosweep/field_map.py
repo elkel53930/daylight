@@ -11,6 +11,11 @@
   Eiffel 等で観測済みだが到達できないセルは相手陣地 (OPPONENT)、
   未観測セルは未確定 (UNKNOWN)。到達可能性は確定済み辺のみで判定し、
   未確定辺は壁として扱う（誤検出で境界が破れて見える事故の防止）。
+- 境界の事前知識: 陣地は左右半分（各8x16）で境界は直線
+  （2026-12-24 本人訂正）。自陣が西半分なら境界は col7/8 間で、
+  col>=8 は観測前から相手陣地として扱う（Eiffel は自陣しか覆わない
+  ため、これが無いと境界判定ができない）。境界位置が事前に既知で
+  あることは要確認事項で、boundary_col=None で無効化できる。
 - 訪問・確認時刻: セルごとに「最後にボールが無いことを確認した時刻」を
   保持し、巡回優先度に使う。
 
@@ -94,17 +99,21 @@ class FieldMap:
         size: int = 16,
         start_cell: Cell = (0, 8),
         confirm_count: int = 3,
+        boundary_col: Optional[int] = 8,
     ):
         if confirm_count < 1:
             raise ValueError("confirm_count must be positive")
         self.size = size
         self.start_cell = start_cell
         self.confirm_count = confirm_count
+        # col >= boundary_col は相手陣地（直線境界の事前知識）。
+        self.boundary_col = boundary_col
         self.maze = Maze(size)
         self._votes: Dict[EdgeKey, _EdgeVotes] = {}
         self._observed_cells: Set[Cell] = set()
         self._last_confirmed_empty: Dict[Cell, float] = {}
         self._needs_verification: Set[EdgeKey] = set()
+        self._own_cells_cache: Optional[Set[Cell]] = None
         # スタートセルは自陣地であることが自明なので観測済み扱いにする。
         self._observed_cells.add(start_cell)
 
@@ -149,6 +158,7 @@ class FieldMap:
     def observe_wall_robot(self, x: int, y: int, d: Direction, exists: bool) -> None:
         """機体の壁観測。Eiffel より優先し、即座に確定させる。"""
         self.maze.observe_wall(x, y, d, exists)
+        self._own_cells_cache = None
         key = edge_key(x, y, d)
         self._votes.pop(key, None)
         self._needs_verification.discard(key)
@@ -197,6 +207,8 @@ class FieldMap:
             if exists is None:
                 continue
             self._ingest_edge(key, exists, source=source, now=now, result=result)
+        if result.newly_confirmed:
+            self._own_cells_cache = None
         return result
 
     def _ingest_edge(
@@ -254,16 +266,27 @@ class FieldMap:
     # ---- 陣地判定 ----
 
     def own_cells(self) -> Set[Cell]:
-        """スタートセルから確定済み開放辺で到達可能なセル集合（自陣地）。"""
-        dist = self.maze.distance_map([self.start_cell], unknown_as_open=False)
-        return {
-            (x, y)
-            for y in range(self.size)
-            for x in range(self.size)
-            if dist[y][x] < INF
-        }
+        """スタートセルから確定済み開放辺で到達可能なセル集合（自陣地）。
+
+        辺が確定するたびに変わるが、呼び出し頻度が高い（cell_kind 経由で
+        毎 tick 多数回）ためキャッシュする。確定辺が増えたときだけ捨てる。
+        返り値はコピーなので呼び出し側が変更してもキャッシュは壊れない。
+        """
+        if self._own_cells_cache is None:
+            dist = self.maze.distance_map(
+                [self.start_cell], unknown_as_open=False
+            )
+            self._own_cells_cache = {
+                (x, y)
+                for y in range(self.size)
+                for x in range(self.size)
+                if dist[y][x] < INF
+            }
+        return set(self._own_cells_cache)
 
     def cell_kind(self, x: int, y: int, *, own: Optional[Set[Cell]] = None) -> CellKind:
+        if self.boundary_col is not None and x >= self.boundary_col:
+            return CellKind.OPPONENT
         if own is None:
             own = self.own_cells()
         if (x, y) in own:

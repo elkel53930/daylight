@@ -123,10 +123,10 @@ class TestEiffelClient(unittest.TestCase):
                         "walls": {"N": False, "E": False, "S": True, "W": True},
                         "walls_valid": {"N": True, "E": True, "S": True, "W": True}}],
             ),
-            "eiffel-se.local": status(
+            "eiffel-nw.local": status(
                 balls=[{"col": 0, "row": 1, "yellow_frac": 0.4}],
                 cells=[{"col": 0, "row": 0,
-                        "walls": {"N": False, "E": True, "S": True, "W": False},
+                        "walls": {"N": True, "E": False, "S": False, "W": True},
                         "walls_valid": {"N": True, "E": True, "S": True, "W": True}}],
             ),
         }
@@ -139,14 +139,15 @@ class TestEiffelClient(unittest.TestCase):
 
         client = EiffelClient(RobosweepConfig(), fetcher=fetcher, clock=lambda: 0.0)
         result = client.poll_once_all(now=10.0)
-        self.assertEqual(result, {"eiffel_sw": True, "eiffel_se": True})
+        self.assertEqual(result, {"eiffel_sw": True, "eiffel_nw": True})
         balls = client.latest_balls(now=10.0)
-        self.assertEqual([b.cell for b in balls], [(1, 1), (15, 1)])
+        # 北西側ローカル row=1 は全体 row=14（row'=15-row）。
+        self.assertEqual([b.cell for b in balls], [(1, 1), (0, 14)])
         cells = client.latest_cells_by_unit(now=10.0)
         self.assertEqual(cells["eiffel_sw"][0]["col"], 0)
-        # (16,0) 側ローカル col=0 は全体 col=15、ローカル E 壁は全体 W 壁
-        self.assertEqual(cells["eiffel_se"][0]["col"], 15)
-        self.assertTrue(cells["eiffel_se"][0]["walls"]["W"])
+        # 北西側ローカル row=0 は全体 row=15、ローカル N 壁は全体 S 壁。
+        self.assertEqual(cells["eiffel_nw"][0]["row"], 15)
+        self.assertTrue(cells["eiffel_nw"][0]["walls"]["S"])
         self.assertFalse(client.all_lost(now=10.0))
         # 途絶後はボール・セルとも返さない
         self.assertTrue(client.all_lost(now=14.0))

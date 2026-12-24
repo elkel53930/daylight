@@ -54,9 +54,13 @@ class BallTracker:
         gate_mm: float = 270.0,
         eiffel_timeout_s: float = 2.0,
         stale_timeout_s: float = 20.0,
+        age_bonus_mm_per_s: float = 5.0,
+        age_bonus_cap_mm: float = 300.0,
     ):
         self.cell_size_mm = float(cell_size_mm)
         self.gate_mm = float(gate_mm)
+        self.age_bonus_mm_per_s = float(age_bonus_mm_per_s)
+        self.age_bonus_cap_mm = float(age_bonus_cap_mm)
         self.eiffel_timeout_s = float(eiffel_timeout_s)
         self.stale_timeout_s = float(stale_timeout_s)
         self._tracks: Dict[int, BallTrack] = {}
@@ -334,7 +338,9 @@ class BallTracker:
             def score(t: BallTrack) -> Tuple[float, float, int]:
                 dist = math.hypot(t.x_mm - robot_x_mm, t.y_mm - robot_y_mm)
                 age = max(0.0, now - t.first_seen)
-                bonus = min(age, 60.0) * 5.0
+                bonus = min(
+                    age * self.age_bonus_mm_per_s, self.age_bonus_cap_mm
+                )
                 return (dist - bonus, -t.confidence, t.track_id)
 
             result.sort(key=score)

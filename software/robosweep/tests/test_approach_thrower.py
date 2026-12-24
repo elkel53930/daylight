@@ -199,8 +199,9 @@ class TestThrower(unittest.TestCase):
         self.assertTrue(any("確度" in r for r in decision.reasons))
 
     def test_evaluate_cone_exits_board_rejected(self):
+        # 飛距離1セルでも、端の行 (7,15) は方向分散コーン（±25度）が
+        # 最大飛距離315mm内で北へ盤外へ抜けるため弾かれる（場外回避）。
         fm = make_corner_boundary_map()
-        # (7,15) 東向き: 中心レイは深いが、コーン端が北へ盤外へ抜ける
         decision = self.thrower.evaluate(
             fm, (7, 15), 0.0, held_confirmed=True
         )
@@ -213,8 +214,8 @@ class TestThrower(unittest.TestCase):
         cell, direction, cost = selected
         self.assertEqual(cell, (7, 8))
         self.assertEqual(direction, Direction.EAST)
-        # 移動7セル=1260mm - 奥行きボーナス450mm（900で頭打ちの半分）
-        self.assertAlmostEqual(cost, 810.0)
+        # 移動7セル=1260mm（奥行きボーナスなし、最近傍境界セル優先）
+        self.assertAlmostEqual(cost, 1260.0)
 
     def test_select_throw_cell_excluded_and_unreachable(self):
         self.assertIsNone(

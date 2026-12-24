@@ -23,13 +23,24 @@ class TestFieldGen(unittest.TestCase):
             self.assertEqual(len(field.opponent_cells), 128)
             for cell in field.own_cells:
                 self.assertIn(mirror_cell(cell), field.opponent_cells)
-            # スタート (0,8) は自陣地の隅で、(0,9) は相手陣地。
-            self.assertIn((0, 8), field.own_cells)
-            self.assertIn((0, 8), field.own_corners)
-            self.assertIn((0, 9), field.opponent_cells)
-            # 極端な四隅は常に含まれる。
-            for corner in ((0, 0), (0, 8), (15, 0), (15, 6)):
-                self.assertIn(corner, field.own_corners)
+            # 自陣地は西半分8x16長方形、境界は col7/8 間の直線。
+            self.assertEqual(
+                field.own_cells,
+                frozenset((x, y) for x in range(8) for y in range(16)),
+            )
+            self.assertIn((0, 8), field.own_cells)  # スタート西辺中央
+            self.assertIn((7, 8), field.own_cells)
+            self.assertIn((8, 8), field.opponent_cells)
+            self.assertEqual(
+                set(field.own_corners), {(0, 0), (0, 15), (7, 0), (7, 15)}
+            )
+            # 境界セルは col7 の16セル、境界辺は全面壁。
+            self.assertEqual(
+                field.boundary_cells(), {(7, y) for y in range(16)}
+            )
+            for y in range(16):
+                self.assertTrue(field.wall_exists(7, y, "E"))
+                self.assertFalse(field.is_partial_wall(7, y, "E"))
             # 相手陣地の隅は自陣地の隅の中心点対称像。
             self.assertEqual(
                 set(field.opponent_corners),

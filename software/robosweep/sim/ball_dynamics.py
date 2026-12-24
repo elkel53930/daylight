@@ -46,8 +46,10 @@ class BallDynamicsParams:
     landing_rate_per_s: float = 0.0  # 相手着弾のポアソンレート（0で無効）
     # 着弾位置の境界偏り: 重み = (1-alpha) + alpha*exp(-境界距離/tau)。
     # alpha=0 で自陣地一様、alpha=1 で境界近くに強く偏る。
-    landing_boundary_alpha: float = 0.5
-    landing_boundary_tau_cells: float = 2.0
+    # 相手の投擲も飛距離1セル想定で、着弾は境界隣接セルに強く偏る
+    # （仮置き。転がりで内側へ入る分は速度モデルで再現する）。
+    landing_boundary_alpha: float = 0.85
+    landing_boundary_tau_cells: float = 0.7
     landing_speed_mm_s: float = 300.0  # 着弾直後の転がり初速（平均）
     landing_speed_sigma_mm_s: float = 150.0
 

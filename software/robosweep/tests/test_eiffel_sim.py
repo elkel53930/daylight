@@ -41,20 +41,20 @@ class TestEiffelSim(unittest.TestCase):
         )
 
     def test_zero_noise_matches_truth_including_mirror(self):
-        # 両担当領域にボールを置く（全体 (2,2) と (13,3)）。
+        # 両担当領域にボールを置く（全体 (2,2) と (3,13)）。
         self.balls = [
             (1, *self.field.cell_center_mm((2, 2))),
-            (2, *self.field.cell_center_mm((13, 3))),
+            (2, *self.field.cell_center_mm((3, 13))),
         ]
         sim = self.make_sim()
         client = self.make_client(sim)
         self.assertEqual(
             client.poll_once_all(0.0),
-            {"eiffel_sw": True, "eiffel_se": True},
+            {"eiffel_sw": True, "eiffel_nw": True},
         )
         ball_cells = {b.cell for b in client.latest_balls(0.0)}
-        self.assertEqual(ball_cells, {(2, 2), (13, 3)})
-        # 壁も真値と一致（鏡像側の東西入替が往復で戻ること）。
+        self.assertEqual(ball_cells, {(2, 2), (3, 13)})
+        # 壁も真値と一致（鏡像側の南北入替が往復で戻ること）。
         for unit_name, cells in client.latest_cells_by_unit(0.0).items():
             self.assertEqual(len(cells), 64, unit_name)
             for cell in cells:
@@ -67,25 +67,25 @@ class TestEiffelSim(unittest.TestCase):
                     self.assertTrue(cell["walls_valid"][d])
 
     def test_local_coordinates_of_mirrored_unit(self):
-        # (16,0) 側はローカル座標で出す: 全体 (13,3) -> ローカル (2,3)。
-        self.balls = [(1, *self.field.cell_center_mm((13, 3)))]
+        # 北西側はローカル座標で出す: 全体 (3,13) -> ローカル (3,2)。
+        self.balls = [(1, *self.field.cell_center_mm((3, 13)))]
         sim = self.make_sim()
-        status = sim.fetch("eiffel_se", now=0.0)
+        status = sim.fetch("eiffel_nw", now=0.0)
         self.assertEqual(status["maze_cols"], 8)
         self.assertEqual(status["maze_rows"], 8)
         self.assertTrue(status["ready"])
         self.assertEqual(
-            [(b["col"], b["row"]) for b in status["balls"]], [(2, 3)]
+            [(b["col"], b["row"]) for b in status["balls"]], [(3, 2)]
         )
         self.assertGreater(status["balls"][0]["yellow_frac"], 0.0)
-        # ローカル壁 E は全体壁 W。
+        # ローカル壁 N は全体壁 S、ローカル壁 S は全体壁 N。
         local = {(c["col"], c["row"]): c for c in status["cells"]}
-        cell = local[(2, 3)]
+        cell = local[(3, 2)]
         self.assertEqual(
-            cell["walls"]["E"], self.field.wall_exists(13, 3, "W")
+            cell["walls"]["N"], self.field.wall_exists(3, 13, "S")
         )
         self.assertEqual(
-            cell["walls"]["W"], self.field.wall_exists(13, 3, "E")
+            cell["walls"]["S"], self.field.wall_exists(3, 13, "N")
         )
 
     def test_wall_flip_injection(self):
@@ -168,7 +168,7 @@ class TestEiffelSim(unittest.TestCase):
             sim.fetcher("http://eiffel-sw.local:5000/status.json", 0.3)
         with self.assertRaises(ConnectionError):
             sim.fetch("eiffel_sw")
-        status = sim.fetch("eiffel_se")  # もう一方は生きている
+        status = sim.fetch("eiffel_nw")  # もう一方は生きている
         self.assertTrue(status["ready"])
         # 復帰後は取得できる。
         self.clock.now = 2.0
@@ -177,7 +177,7 @@ class TestEiffelSim(unittest.TestCase):
         # 両側途絶。
         sim.set_outage_all(3.0, 4.0)
         self.clock.now = 3.5
-        for unit in ("eiffel_sw", "eiffel_se"):
+        for unit in ("eiffel_sw", "eiffel_nw"):
             with self.assertRaises(ConnectionError):
                 sim.fetch(unit)
 
@@ -251,7 +251,7 @@ class TestEiffelSim(unittest.TestCase):
 
     def test_fetcher_for_and_unknown_url(self):
         sim = self.make_sim()
-        fetcher = sim.fetcher_for("eiffel_se")
+        fetcher = sim.fetcher_for("eiffel_nw")
         self.assertTrue(fetcher("http://example.invalid/", 0.3)["ready"])
         with self.assertRaises(ValueError):
             sim.fetcher("http://example.invalid/status.json", 0.3)
