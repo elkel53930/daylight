@@ -5,8 +5,10 @@
 機体 Daylight（Liner、スタート (0,8)）がボールを回収して相手陣地へ
 送り込む。設計の全体像は開発メモの設計案（第2〜4節）を参照。
 
-現状は M1（骨格）: 設定・地図・巡回選定・経路計画・Eiffel クライアント。
-状態機械（mission.py）・接近・投擲・シミュレータ拡張は M2 以降。
+現状は M2（シミュレータ拡張）まで: 設定・地図・巡回選定・経路計画・
+Eiffel クライアント（M1）と、ランダムフィールド生成・ボール
+ダイナミクス・Eiffel 観測モデル・機体センサ観測モデル・最小の
+競技ループ（M2）。状態機械（mission.py）・接近・投擲は M3 以降。
 
 ## モジュール
 
@@ -18,6 +20,44 @@
 | `patrol.py` | 巡回・ボール直行の目標選定。ボールセル優先、次に未確認時間×着弾重み−移動コスト |
 | `navigator.py` | 目標セルへの経路計画と簡易シミュレーション移動 |
 
+### sim/（M2 シミュレータ）
+
+座標系は全体で統一: col=x（東+、0..15）、row=y（北+、0..15）、
+1セル180mm。連続座標 [mm] の原点はセル (0,0) の南西隅。
+Eiffel 担当領域は南半分で、(0,0) 側が col0-7/row0-7、
+(16,0) 側が全体 col8-15/row0-7。自陣地が担当領域に収まらない
+部分（北への張り出し）は未確認領域として補完巡回の対象になる。
+
+| ファイル | 内容 |
+|---|---|
+| `sim/field_gen.py` | ランダムフィールド生成（シード固定で再現可能）。中心点対称な2陣地（各128セル）、境界壁で物理的分断、スタート (0,8) が自陣地の隅、迷路状の内部壁（ループ開口率）、部分壁（辺の区間 `[t0,t1]`、格子点に接しない壁）。真の壁配置 API と規定条件の `validate()` |
+| `sim/ball_dynamics.py` | ボール（半径35mm、連続座標）の配置・着弾・転がり。摩擦減衰、壁線分との反射（反発係数）、飛行と着弾、場外判定。相手着弾はポアソン間隔で自陣地へ増え、境界近くへの偏りを設定可能。初期ボール2個の配置もここ |
+| `sim/eiffel_sim.py` | Eiffel 観測モデル。真値から実機と同じ `status.json` 形式を各台のローカル座標で生成（鏡像変換はクライアント側が行う）。壁誤検出・見落とし（部分壁は誤判定率UP、時間相関あり）、ボール誤帰属・遮蔽見落とし・誤検出、`yellow_frac` 擬似生成、5FPSサンプリング、通信遅延、台ごとの途絶注入（途絶中 fetcher は例外）。ノイズ係数は dataclass で、ゼロにすれば完全観測 |
+| `sim/observation.py` | 機体センサ観測モデル。壁センサ（左/前/右、部分壁は誤判定率UP）、カメラ（画角約102度、方位ノイズ σ0.2度級、距離ノイズは距離の2乗比例）、ジャイロ（ドリフト蓄積、静止時 GCAL で bias リセット・積分角度保持） |
+| `sim/sim_base.py` | 最小の競技ループ。上記と M1（EiffelClient / FieldMap / PatrolPolicy / Navigator）を接続しセル単位で移動。Eiffel 正常時はボール直行、ボールが無ければ死角（担当領域外）の補完巡回、片側途絶は生存側で継続、両側途絶（鮮度LOST）でフォールバック巡回（`unknown_as_open=True`）へ切り替わり、復帰で直行へ戻る。ボールセル到達で回収済みとして除去（接近・投擲の詳細は M3）。実行ログ（時刻・モード・目標・理由・鮮度）を返す |
+
+シミュレーションの実行例（`software/robosweep/` で）:
+
+```python
+import sys
+sys.path.insert(0, ".")
+sys.path.insert(0, "sim")
+import sim_base
+from eiffel_sim import EiffelNoiseParams
+from observation import WallSensorParams
+
+config = sim_base.SimConfig(
+    seed=1, duration_s=90.0, landing_rate_per_s=0.05,
+    eiffel_params=EiffelNoiseParams.zero(),
+    wall_sensor_params=WallSensorParams.zero(),
+    outage_all=[(20.0, 40.0)],  # 両側途絶の注入
+)
+result = sim_base.run_simulation(config)
+print(result.collected, result.mode_time_s)
+for entry in result.log:
+    print(entry.t, entry.mode, entry.event, entry.target, entry.reason)
+```
+
 ## 既存部品の流用
 
 - `micromouse/maze.py` の `Maze` / `Direction` / `Pose` / `WallState`:
@@ -28,7 +68,11 @@
   のため、自前 BFS は書かない。
 
 import は既存流儀どおりフラット import で、兄弟ディレクトリ
-（`../micromouse`）を `sys.path` に足して参照する。
+（`../micromouse`）を `sys.path` に足して参照する。`sim/` 内の
+モジュールも冒頭で `sys.path` を調整し、親ディレクトリの M1
+モジュールと `sim/` 内モジュールをフラット import する
+（`config.py` が micromouse 側と同名のため、robosweep 側を
+先に置く順序に注意）。
 
 ## テスト
 
@@ -39,12 +83,22 @@ cd software
 python3 -m unittest discover -s robosweep/tests -v
 ```
 
-鏡像変換、鮮度判定、地図確定規則、巡回選定、経路計画と、
-簡易シミュレーション上での目標セル移動・巡回ループをカバーする。
+鏡像変換、鮮度判定、地図確定規則、巡回選定、経路計画に加え、
+M2 ではフィールド生成の規定条件（複数シードで `validate()` 通過、
+対称性・分断・到達可能性・壁全長・部分壁）、ボールの着弾・転がり・
+壁反射・場外、Eiffel 観測（ノイズゼロで真値一致、誤検出・途絶注入、
+5FPS の `last_update` 据え置き）、ジャイロドリフトと GCAL、
+カメラ距離ノイズ、競技ループのボール直行→途絶でフォールバック
+巡回→復帰で直行、の切り替えをカバーする。
 
 ## 注意
 
 - (16,0) 側 Eiffel の鏡像変換は実機検証まで確定扱いしない。
+  `sim/eiffel_sim.py` はクライアントの変換の逆変換でローカル座標を
+  出すため、変換が実機と食い違う場合は両方を直すこと。
+- フィールド生成の陣地形状は「自陣地はおおむね南半分で北へ張り出す
+  部分がありうる」形状族（列ごとの高さ関数）であり、任意形状では
+  ない。境界が南辺に接する形状は生成しない。
 - Eiffel のホスト名既定値はプレースホルダ。実機では
   `config/robosweep.yaml` で上書きする。
 - フィールド形状は競技開始まで非公開のため、Eiffel 地図の取得は
