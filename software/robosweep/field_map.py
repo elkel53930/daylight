@@ -11,11 +11,11 @@
   Eiffel 等で観測済みだが到達できないセルは相手陣地 (OPPONENT)、
   未観測セルは未確定 (UNKNOWN)。到達可能性は確定済み辺のみで判定し、
   未確定辺は壁として扱う（誤検出で境界が破れて見える事故の防止）。
-- 境界の事前知識: 陣地は左右半分（各8x16）で境界は直線
-  （2026-12-24 本人訂正）。自陣が西半分なら境界は col7/8 間で、
-  col>=8 は観測前から相手陣地として扱う（Eiffel は自陣しか覆わない
-  ため、これが無いと境界判定ができない）。境界位置が事前に既知で
-  あることは要確認事項で、boundary_col=None で無効化できる。
+- 境界の事前知識: 自陣地は南半分（row0-7）、相手陣地は北半分
+  （row8-15）で、境界は row7/8 間の直線（2026-12-25 本人確認済み）。
+  row>=8 は観測前から相手陣地として扱う（Eiffel は自陣しか覆わない
+  ため、これが無いと境界判定ができない）。boundary_row=None で
+  無効化できる。
 - 訪問・確認時刻: セルごとに「最後にボールが無いことを確認した時刻」を
   保持し、巡回優先度に使う。
 
@@ -97,17 +97,17 @@ class FieldMap:
     def __init__(
         self,
         size: int = 16,
-        start_cell: Cell = (0, 8),
+        start_cell: Cell = (0, 7),
         confirm_count: int = 3,
-        boundary_col: Optional[int] = 8,
+        boundary_row: Optional[int] = 8,
     ):
         if confirm_count < 1:
             raise ValueError("confirm_count must be positive")
         self.size = size
         self.start_cell = start_cell
         self.confirm_count = confirm_count
-        # col >= boundary_col は相手陣地（直線境界の事前知識）。
-        self.boundary_col = boundary_col
+        # row >= boundary_row は相手陣地（直線境界の事前知識）。
+        self.boundary_row = boundary_row
         self.maze = Maze(size)
         self._votes: Dict[EdgeKey, _EdgeVotes] = {}
         self._observed_cells: Set[Cell] = set()
@@ -285,7 +285,7 @@ class FieldMap:
         return set(self._own_cells_cache)
 
     def cell_kind(self, x: int, y: int, *, own: Optional[Set[Cell]] = None) -> CellKind:
-        if self.boundary_col is not None and x >= self.boundary_col:
+        if self.boundary_row is not None and y >= self.boundary_row:
             return CellKind.OPPONENT
         if own is None:
             own = self.own_cells()

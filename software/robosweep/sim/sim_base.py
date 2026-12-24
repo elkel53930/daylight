@@ -60,7 +60,7 @@ _RIGHT = {"N": "E", "E": "S", "S": "W", "W": "N"}
 # Eiffel 担当領域（全体座標）。eiffel_sim.UNITS と対応する。
 _COVERAGE = {
     "eiffel_sw": [(c, r) for r in range(0, 8) for c in range(0, 8)],
-    "eiffel_nw": [(c, r) for r in range(8, 16) for c in range(0, 8)],
+    "eiffel_se": [(c, r) for r in range(0, 8) for c in range(8, 16)],
 }
 
 
@@ -73,7 +73,7 @@ class SimConfig:
     tick_s: float = 0.2              # ループ刻み（Eiffel 5FPSに合わせる）
     cell_move_s: float = 0.6         # 1セル移動の時間コスト
     turn_s: float = 0.4              # 旋回が入る移動の追加コスト
-    start_heading: str = "N"         # スタートゲート方向（未確認のためパラメータ）
+    start_heading: str = "S"         # スタートの向き（南）
     initial_balls: int = 2
     initial_ball_positions_mm: Optional[Sequence[Tuple[float, float]]] = None
     landing_rate_per_s: float = 0.03  # 相手着弾レート（約33秒に1個）
@@ -342,7 +342,7 @@ class Simulation:
     def _explore_dead_zone(self, excluded: List[Cell]) -> bool:
         """未確認領域への補完巡回（フロンティア探索）を試みる。
 
-        Eiffel 担当領域外の自陣地（北への張り出し）や片側途絶側は
+        片側途絶側や Eiffel が見落とした自陣地は
         地図が未確定で通常計画では到達できないため、未知辺を通行可と
         仮定して向かう。境界壁に阻まれたら接触として地図へ反映され、
         相手陣地へ入ることはない。探索先が無ければ False（待機）。

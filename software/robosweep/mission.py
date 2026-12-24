@@ -56,7 +56,7 @@ _DIR_HEADING_DEG = {
 # Eiffel 担当領域（全体座標）。eiffel_sim.UNITS / 設計案 第2.4節と対応。
 _EIFFEL_COVERAGE = {
     "eiffel_sw": [(c, r) for r in range(0, 8) for c in range(0, 8)],
-    "eiffel_nw": [(c, r) for r in range(8, 16) for c in range(0, 8)],
+    "eiffel_se": [(c, r) for r in range(0, 8) for c in range(8, 16)],
 }
 
 

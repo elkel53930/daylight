@@ -12,33 +12,24 @@ from thrower import HoldManager, Thrower
 
 
 def make_boundary_map():
-    """自陣は (0,8)..(7,8) の東西通路、東 (x>=8) が相手陣地の地図。
+    """自陣は (8,0)..(8,7) の南北通路、北 (y>=8) が相手陣地の地図。
 
-    (7,8) は東の境界壁に隣接し、相手奥行きは深い（盤東端まで）。
+    (8,7) は北の境界壁に隣接し、相手奥行きは深い（盤北端まで）。
     """
-    fm = FieldMap(confirm_count=1)
-    for x in range(7):
-        fm.observe_wall_robot(x, 8, Direction.EAST, False)
-    fm.observe_wall_robot(7, 8, Direction.EAST, True)  # 境界壁
-    # 相手陣地 x>=8 を全て観測済みにする（到達不能なので OPPONENT）
-    for x in range(8, 16):
-        for y in range(16):
-            fm.observe_wall_robot(x, y, Direction.NORTH, True)
+    fm = FieldMap(start_cell=(8, 0), confirm_count=1)
+    for y in range(7):
+        fm.observe_wall_robot(8, y, Direction.NORTH, False)
+    fm.observe_wall_robot(8, 7, Direction.NORTH, True)  # 境界壁
     return fm
 
 
 def make_corner_boundary_map():
-    """境界セルが北端 (7,15) にある地図。コーンが北へ抜ける配置。"""
+    """境界セルが西端 (0,7) と東端 (15,7) にある地図。コーンが東西へ抜ける。"""
     fm = FieldMap(confirm_count=1)
-    for x in range(7):
-        fm.observe_wall_robot(x, 8, Direction.EAST, False)
-    for y in range(8, 15):
-        fm.observe_wall_robot(7, y, Direction.NORTH, False)
-    fm.observe_wall_robot(7, 15, Direction.EAST, True)  # 境界壁
-    fm.observe_wall_robot(7, 8, Direction.EAST, True)
-    for x in range(8, 16):
-        for y in range(16):
-            fm.observe_wall_robot(x, y, Direction.NORTH, True)
+    for x in range(15):
+        fm.observe_wall_robot(x, 7, Direction.EAST, False)
+    for x in (0, 15):
+        fm.observe_wall_robot(x, 7, Direction.NORTH, True)  # 境界壁
     return fm
 
 
@@ -144,83 +135,84 @@ class TestThrower(unittest.TestCase):
 
     def test_boundary_directions_and_depth(self):
         self.assertEqual(
-            self.thrower.boundary_directions(self.fm, (7, 8)),
-            [Direction.EAST],
+            self.thrower.boundary_directions(self.fm, (8, 7)),
+            [Direction.NORTH],
         )
         self.assertEqual(
-            self.thrower.boundary_directions(self.fm, (3, 8)), []
+            self.thrower.boundary_directions(self.fm, (8, 3)), []
         )
         depth = self.thrower.opponent_depth_mm(
-            self.fm, (7, 8), Direction.EAST
+            self.fm, (8, 7), Direction.NORTH
         )
-        # 境界 x=1440 から盤東端 x=2880 まで
+        # 境界 y=1440 から盤北端 y=2880 まで
         self.assertAlmostEqual(depth, 1440.0)
         # 境界を越えない方位は0
         self.assertEqual(
-            self.thrower.opponent_depth_mm(self.fm, (7, 8), Direction.WEST),
+            self.thrower.opponent_depth_mm(self.fm, (8, 7), Direction.SOUTH),
             0.0,
         )
 
     def test_evaluate_ok_at_boundary(self):
         decision = self.thrower.evaluate(
-            self.fm, (7, 8), 0.0, held_confirmed=True
+            self.fm, (8, 7), 90.0, held_confirmed=True
         )
         self.assertTrue(decision.ok, decision.reasons)
         self.assertEqual(decision.reasons, [])
-        self.assertEqual(decision.direction, Direction.EAST)
+        self.assertEqual(decision.direction, Direction.NORTH)
         self.assertAlmostEqual(decision.opponent_depth_mm, 1440.0)
 
     def test_evaluate_heading_off_rejected(self):
         decision = self.thrower.evaluate(
-            self.fm, (7, 8), 25.0, held_confirmed=True
+            self.fm, (8, 7), 115.0, held_confirmed=True
         )
         self.assertFalse(decision.ok)
         self.assertTrue(any("正対" in r for r in decision.reasons))
 
     def test_evaluate_not_boundary_rejected(self):
         decision = self.thrower.evaluate(
-            self.fm, (3, 8), 0.0, held_confirmed=True
+            self.fm, (8, 3), 90.0, held_confirmed=True
         )
         self.assertFalse(decision.ok)
         self.assertIsNone(decision.direction)
 
     def test_evaluate_held_unconfirmed_rejected(self):
         decision = self.thrower.evaluate(
-            self.fm, (7, 8), 0.0, held_confirmed=False
+            self.fm, (8, 7), 90.0, held_confirmed=False
         )
         self.assertFalse(decision.ok)
         self.assertTrue(any("保持" in r for r in decision.reasons))
 
     def test_evaluate_low_pose_confidence_rejected(self):
         decision = self.thrower.evaluate(
-            self.fm, (7, 8), 0.0, held_confirmed=True, pose_confidence=0.2
+            self.fm, (8, 7), 90.0, held_confirmed=True, pose_confidence=0.2
         )
         self.assertFalse(decision.ok)
         self.assertTrue(any("確度" in r for r in decision.reasons))
 
     def test_evaluate_cone_exits_board_rejected(self):
-        # 飛距離1セルでも、端の行 (7,15) は方向分散コーン（±25度）が
-        # 最大飛距離315mm内で北へ盤外へ抜けるため弾かれる（場外回避）。
+        # 飛距離1セルでも、両端の (0,7) と (15,7) は方向分散コーン（±25度）が
+        # 最大飛距離315mm内で東西の盤外へ抜けるため弾かれる（場外回避）。
         fm = make_corner_boundary_map()
-        decision = self.thrower.evaluate(
-            fm, (7, 15), 0.0, held_confirmed=True
-        )
-        self.assertFalse(decision.ok)
-        self.assertTrue(any("盤外" in r for r in decision.reasons))
+        for cell in ((0, 7), (15, 7)):
+            decision = self.thrower.evaluate(
+                fm, cell, 90.0, held_confirmed=True
+            )
+            self.assertFalse(decision.ok)
+            self.assertTrue(any("盤外" in r for r in decision.reasons))
 
     def test_select_throw_cell(self):
-        selected = self.thrower.select_throw_cell(self.fm, (0, 8))
+        selected = self.thrower.select_throw_cell(self.fm, (8, 0))
         self.assertIsNotNone(selected)
         cell, direction, cost = selected
-        self.assertEqual(cell, (7, 8))
-        self.assertEqual(direction, Direction.EAST)
+        self.assertEqual(cell, (8, 7))
+        self.assertEqual(direction, Direction.NORTH)
         # 移動7セル=1260mm（奥行きボーナスなし、最近傍境界セル優先）
         self.assertAlmostEqual(cost, 1260.0)
 
     def test_select_throw_cell_excluded_and_unreachable(self):
         self.assertIsNone(
             self.thrower.select_throw_cell(
-                self.fm, (0, 8), excluded=[(7, 8)]
+                self.fm, (8, 0), excluded=[(8, 7)]
             )
         )
         # 通路から隔てられたセルからは到達不能

@@ -16,7 +16,7 @@ ui_server が無い場合はコンソールで Enter 開始 / Ctrl+C 中断。
   mission.py の状態機械との接続は、カメラとアームをつなぐ段階で行う。
 - 1セルごとに停止し、前壁センサで確かめてから進む。地図が誤っていても
   壁へ走り込まないことを速さより優先する。
-- 境界（既定 col7/8 間）は壁が無くても越えない。
+- 境界（既定 row7/8 間）は壁が無くても越えない。
 - 巡回の「確認済み」は機体が実際に通ったセルだけにする。Eiffel が空と
   見たセルも含めると全セルが同点になり、隣の2セルを往復するだけになる。
 - Eiffel への接続は開始操作の後に始める（規定4-3: 開始前の地図取得禁止）。
@@ -39,7 +39,7 @@ sys.path.insert(0, str(_HERE / "tools"))
 sys.path.insert(0, str(_HERE))
 
 from config import RobosweepConfig  # noqa: E402  (micromouse の config より先)
-from eiffel_client import EiffelClient  # noqa: E402
+from eiffel_client import EiffelClient, Freshness  # noqa: E402
 from errors import AbortRequested, MobileBaseError  # noqa: E402
 from explorer import WallObservation, observation_to_absolute  # noqa: E402
 from field_map import Cell, EdgeKey, FieldMap, edge_key  # noqa: E402
@@ -119,6 +119,7 @@ class PatrolRun:
         self._sensor_failures = 0
         self._last_gcal = 0.0
         self._ingested_at: Dict[str, float] = {}
+        self._ingest_count: Dict[str, int] = {}
         self._front_seen: Set[EdgeKey] = set()
         self._excluded_until: Dict[Cell, float] = {}
         # 巡回中の目標と、未知辺を通ってよいか。着くまで変えない。
@@ -217,20 +218,29 @@ class PatrolRun:
 
     def _close_boundary(self) -> None:
         """陣地境界を壁として書き込み、計画が相手陣地へ向かないようにする。"""
-        b = self.field_map.boundary_col
+        b = self.field_map.boundary_row
         if b is not None:
-            for y in range(self.field_map.size):
-                self.field_map.maze.set_wall(b - 1, y, Direction.EAST, WallState.WALL)
+            for x in range(self.field_map.size):
+                self.field_map.maze.set_wall(x, b - 1, Direction.NORTH, WallState.WALL)
 
     def _wait_for_map(self) -> None:
-        """Eiffel の観測で辺が確定するまで待つ。来なければ機体センサで進む。
+        """Eiffel の地図がそろうまで待つ。来なければ機体センサで進む。
 
-        自陣セル数では判定しない。機体の壁センサだけでも増えるため。
+        応答している台すべてから、確定に要る回数の観測を受け取るまで待つ。
+        辺の確定だけでは判定しない。2台が共有する col7/8 の辺は2票ずつ
+        入って先に確定し、地図の大半が未確定のまま走り出してしまうため。
+        自陣セル数でも判定しない。機体の壁センサだけでも増えるため。
         """
+        confirmed = 0
         deadline = self._clock() + self.config.map_wait_s
         while self._clock() < deadline:
             self._check_abort()
-            if self._update_map():
+            confirmed += self._update_map()
+            live = [u.name for u in self.eiffel.units
+                    if u.freshness() != Freshness.LOST]
+            if confirmed and live and all(
+                    self._ingest_count.get(name, 0) >= self.config.map_confirm_count
+                    for name in live):
                 self._log("map_ready", own_cells=len(self.field_map.own_cells()))
                 return
             self._sleep(IDLE_WAIT_S)
@@ -248,6 +258,7 @@ class PatrolRun:
             if obs is None or self._ingested_at.get(unit.name) == obs.received_at:
                 continue
             self._ingested_at[unit.name] = obs.received_at
+            self._ingest_count[unit.name] = self._ingest_count.get(unit.name, 0) + 1
             result = self.field_map.ingest_eiffel_cells(
                 obs.cells, source=unit.name, now=obs.received_at)
             confirmed += len(result.newly_confirmed)
@@ -296,8 +307,8 @@ class PatrolRun:
         return self.cell[0] + dx, self.cell[1] + dy
 
     def _enterable(self, cell: Cell) -> bool:
-        b = self.field_map.boundary_col
-        return self.field_map.in_bounds(*cell) and (b is None or cell[0] < b)
+        b = self.field_map.boundary_row
+        return self.field_map.in_bounds(*cell) and (b is None or cell[1] < b)
 
     # ---- 判断と移動 ----
 

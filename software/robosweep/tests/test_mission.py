@@ -91,7 +91,7 @@ class FakeApproach:
 class FakeThrower:
     params = SimpleNamespace(heading_tol_deg=10.0)
 
-    def __init__(self, throw_cell=(1, 8), ok=True):
+    def __init__(self, throw_cell=(1, 7), ok=True):
         self.throw_cell = throw_cell
         self.ok = ok
 
@@ -172,7 +172,7 @@ class FakeEiffel:
         return self.lost
 
 
-def make_track(track_id=1, cell=(1, 8)):
+def make_track(track_id=1, cell=(1, 7)):
     return SimpleNamespace(
         track_id=track_id,
         cell=cell,
@@ -191,7 +191,7 @@ def make_track(track_id=1, cell=(1, 8)):
 class FakeEnv:
     """mission の Action を即時完了させる最小環境。"""
 
-    def __init__(self, mission, cell=(0, 8)):
+    def __init__(self, mission, cell=(0, 7)):
         self.mission = mission
         self.now = 0.0
         self.cell = cell
@@ -259,9 +259,9 @@ class FakeEnv:
 def make_mission(tracker=None, patrol=None, approach=None, thrower=None,
                  hold=None, eiffel=None, **config_kwargs):
     config = RobosweepConfig(mission_auto_start=True, **config_kwargs)
-    field_map = FieldMap(size=16, start_cell=(0, 8), confirm_count=1)
-    # (1,8) を自陣地として確定させる。
-    field_map.observe_wall_robot(0, 8, Direction.EAST, False)
+    field_map = FieldMap(size=16, start_cell=(0, 7), confirm_count=1)
+    # (1,7) を自陣地として確定させる。
+    field_map.observe_wall_robot(0, 7, Direction.EAST, False)
     mission = Mission(
         config,
         field_map=field_map,
@@ -299,7 +299,7 @@ class TestMissionFlow(unittest.TestCase):
 
     def test_interrupt_patrol_move_on_new_ball(self):
         tracker = FakeTracker()
-        patrol = FakePatrol(decision_cell=(1, 8))
+        patrol = FakePatrol(decision_cell=(1, 7))
         mission = make_mission(tracker=tracker, patrol=patrol)
         env = FakeEnv(mission)
 
@@ -309,7 +309,7 @@ class TestMissionFlow(unittest.TestCase):
         )
         # 移動完了が届く前に新規ボールが出現した状況にする。
         env.pending_done = None
-        tracker.track_list.append(make_track(cell=(0, 8)))
+        tracker.track_list.append(make_track(cell=(0, 7)))
         action = env.step(complete=False)
         self.assertIsNotNone(action)
         self.assertEqual(action.kind, "stop")
@@ -335,7 +335,7 @@ class TestMissionFlow(unittest.TestCase):
 
     def test_ball_budget_give_up(self):
         tracker = FakeTracker()
-        tracker.track_list.append(make_track(cell=(0, 8)))
+        tracker.track_list.append(make_track(cell=(0, 7)))
         mission = make_mission(
             tracker=tracker,
             approach=FakeApproach(kind="move"),
@@ -347,7 +347,7 @@ class TestMissionFlow(unittest.TestCase):
         self.assertTrue(
             env.run_until(lambda: mission.stats["giveups"] == 1, max_steps=60)
         )
-        self.assertIn((0, 8), tracker.suppressed)
+        self.assertIn((0, 7), tracker.suppressed)
 
     def test_drop_detection_returns_to_patrol(self):
         tracker = FakeTracker()
@@ -366,7 +366,7 @@ class TestMissionFlow(unittest.TestCase):
         self.assertEqual(mission.stats["dropped"], 1)
 
     def test_repeated_move_failure_recovers(self):
-        patrol = FakePatrol(decision_cell=(1, 8))
+        patrol = FakePatrol(decision_cell=(1, 7))
         mission = make_mission(patrol=patrol)
         env = FakeEnv(mission)
         env.fail_kinds = {"move_to_cell"}
@@ -385,7 +385,7 @@ class TestMissionFlow(unittest.TestCase):
 
     def test_pickup_retry_then_give_up(self):
         tracker = FakeTracker()
-        tracker.track_list.append(make_track(cell=(0, 8)))
+        tracker.track_list.append(make_track(cell=(0, 7)))
         mission = make_mission(tracker=tracker, pickup_max_retries=1)
         env = FakeEnv(mission)
         env.fail_kinds = {"pickup"}

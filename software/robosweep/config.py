@@ -19,14 +19,14 @@ DEFAULT_CONFIG_PATH = Path(__file__).parent / "config" / "robosweep.yaml"
 class EiffelEndpoint:
     """Eiffel 1台分の接続先と座標系。
 
-    座標系（2026-12-24 本人訂正で確定した前提）:
-    自陣地は西半分 col0-7 / row0-15（8x16長方形）、境界は col7/8 間の
-    直線で全面壁、投擲は東向きに壁越しで隣セル（col8）へ入れる。
-    Eiffel 2台は自陣地の南西隅 (0,0) と北西隅 (0,16) に置き、各8x8で
-    自陣地を覆う。mirror_axis="row" は北西側で、ローカル座標を
-    row' = 15 - row と鏡像変換し壁の南北を入れ替える。
-    本人の「(16,0) 側」という表記との対応（軸の取り方）は実機確認が
-    必要で、変換の正しさは確定扱いしない（設計案 第2.4節）。
+    座標系（2026-12-25 本人確認済み。図は README「座標系」）:
+    自陣地は南半分 col0-15 / row0-7（16x8長方形）、境界は row7/8 間の
+    直線で全面壁、投擲は北向きに壁越しで隣セル（row8）へ入れる。
+    Eiffel 1 は自陣地の左下 (0,0)、Eiffel 2 は右下 (15,0) に置き、
+    各8x8で自陣地を覆う。mirror_axis="col" は Eiffel 2 で、ローカル座標を
+    col' = 15 - col と鏡像変換し壁の東西を入れ替える。
+    配置は確定だが、Eiffel 2 が実際にこの向きのローカル座標を返すかは
+    実機で確かめる（tools/eiffel_check.py）。
     """
 
     name: str
@@ -48,7 +48,7 @@ def _default_endpoints() -> List[EiffelEndpoint]:
     # ホスト名はプレースホルダ。実機では config/robosweep.yaml で上書きする。
     return [
         EiffelEndpoint(name="eiffel_sw", host="eiffel-sw.local", mirror_axis=""),
-        EiffelEndpoint(name="eiffel_nw", host="eiffel-nw.local", mirror_axis="row"),
+        EiffelEndpoint(name="eiffel_se", host="eiffel-se.local", mirror_axis="col"),
     ]
 
 
@@ -57,7 +57,7 @@ class RobosweepConfig:
     # --- フィールド（競技規則） ---
     field_size: int = 16
     cell_size_mm: float = 180.0
-    start_cell: Tuple[int, int] = (0, 8)  # 西辺中央（自陣地四隅の始点の一つ）
+    start_cell: Tuple[int, int] = (0, 7)  # 自陣地の左上隅
 
     # --- Eiffel 通信（設計案 第2.4節） ---
     eiffel_endpoints: List[EiffelEndpoint] = field(default_factory=_default_endpoints)
@@ -82,7 +82,7 @@ class RobosweepConfig:
 
     # --- 状態機械（mission.py、設計案 第3節） ---
     mission_auto_start: bool = False       # シミュレーションでは True にする
-    start_heading_deg: float = 90.0        # ゲート方向（未確認。0=東、反時計回り正）
+    start_heading_deg: float = 270.0       # 南向き（0=東、反時計回り正）
     gcal_interval_s: float = 30.0          # 停止機会での GCAL 間隔
     patrol_wait_age_s: float = 0.0         # 未確認時間がこれ未満なら巡回せず待機
     ball_suppress_s: float = 20.0          # 諦めたボールセルの再追跡抑制時間

@@ -123,10 +123,10 @@ class TestEiffelClient(unittest.TestCase):
                         "walls": {"N": False, "E": False, "S": True, "W": True},
                         "walls_valid": {"N": True, "E": True, "S": True, "W": True}}],
             ),
-            "eiffel-nw.local": status(
-                balls=[{"col": 0, "row": 1, "yellow_frac": 0.4}],
+            "eiffel-se.local": status(
+                balls=[{"col": 2, "row": 1, "yellow_frac": 0.4}],
                 cells=[{"col": 0, "row": 0,
-                        "walls": {"N": True, "E": False, "S": False, "W": True},
+                        "walls": {"N": False, "E": False, "S": True, "W": True},
                         "walls_valid": {"N": True, "E": True, "S": True, "W": True}}],
             ),
         }
@@ -139,15 +139,17 @@ class TestEiffelClient(unittest.TestCase):
 
         client = EiffelClient(RobosweepConfig(), fetcher=fetcher, clock=lambda: 0.0)
         result = client.poll_once_all(now=10.0)
-        self.assertEqual(result, {"eiffel_sw": True, "eiffel_nw": True})
+        self.assertEqual(result, {"eiffel_sw": True, "eiffel_se": True})
         balls = client.latest_balls(now=10.0)
-        # 北西側ローカル row=1 は全体 row=14（row'=15-row）。
-        self.assertEqual([b.cell for b in balls], [(1, 1), (0, 14)])
+        # Eiffel 2 のローカル col=2 は全体 col=13（col'=15-col）。
+        self.assertEqual([b.cell for b in balls], [(1, 1), (13, 1)])
         cells = client.latest_cells_by_unit(now=10.0)
         self.assertEqual(cells["eiffel_sw"][0]["col"], 0)
-        # 北西側ローカル row=0 は全体 row=15、ローカル N 壁は全体 S 壁。
-        self.assertEqual(cells["eiffel_nw"][0]["row"], 15)
-        self.assertTrue(cells["eiffel_nw"][0]["walls"]["S"])
+        # ローカル (0,0) は全体 (15,0)。ローカル W 壁（外周）は全体 E 壁。
+        se = cells["eiffel_se"][0]
+        self.assertEqual((se["col"], se["row"]), (15, 0))
+        self.assertEqual(
+            se["walls"], {"N": False, "E": True, "S": True, "W": False})
         self.assertFalse(client.all_lost(now=10.0))
         # 途絶後はボール・セルとも返さない
         self.assertTrue(client.all_lost(now=14.0))

@@ -23,24 +23,24 @@ class TestFieldGen(unittest.TestCase):
             self.assertEqual(len(field.opponent_cells), 128)
             for cell in field.own_cells:
                 self.assertIn(mirror_cell(cell), field.opponent_cells)
-            # 自陣地は西半分8x16長方形、境界は col7/8 間の直線。
+            # 自陣地は南半分16x8長方形、境界は row7/8 間の直線。
             self.assertEqual(
                 field.own_cells,
-                frozenset((x, y) for x in range(8) for y in range(16)),
+                frozenset((x, y) for x in range(16) for y in range(8)),
             )
-            self.assertIn((0, 8), field.own_cells)  # スタート西辺中央
-            self.assertIn((7, 8), field.own_cells)
+            self.assertEqual(field.start_cell, (0, 7))  # 自陣地の左上隅
+            self.assertIn((8, 7), field.own_cells)
             self.assertIn((8, 8), field.opponent_cells)
             self.assertEqual(
-                set(field.own_corners), {(0, 0), (0, 15), (7, 0), (7, 15)}
+                set(field.own_corners), {(0, 0), (15, 0), (0, 7), (15, 7)}
             )
-            # 境界セルは col7 の16セル、境界辺は全面壁。
+            # 境界セルは row7 の16セル、境界辺は全面壁。
             self.assertEqual(
-                field.boundary_cells(), {(7, y) for y in range(16)}
+                field.boundary_cells(), {(x, 7) for x in range(16)}
             )
-            for y in range(16):
-                self.assertTrue(field.wall_exists(7, y, "E"))
-                self.assertFalse(field.is_partial_wall(7, y, "E"))
+            for x in range(16):
+                self.assertTrue(field.wall_exists(x, 7, "N"))
+                self.assertFalse(field.is_partial_wall(x, 7, "N"))
             # 相手陣地の隅は自陣地の隅の中心点対称像。
             self.assertEqual(
                 set(field.opponent_corners),
@@ -57,7 +57,7 @@ class TestFieldGen(unittest.TestCase):
                         self.assertTrue(field.wall_exists(x, y, d))
                         self.assertFalse(field.can_pass(x, y, d))
             # 自陣地内は全セル到達可能、相手陣地へは行けない。
-            reachable = field.reachable_from((0, 8))
+            reachable = field.reachable_from((0, 7))
             self.assertTrue(field.own_cells <= reachable)
             self.assertFalse(reachable & field.opponent_cells)
 
@@ -120,7 +120,7 @@ class TestFieldGen(unittest.TestCase):
         # 連続座標変換。
         self.assertEqual(field.cell_of_mm(0.0, 0.0), (0, 0))
         self.assertEqual(field.cell_of_mm(2879.0, 2879.0), (15, 15))
-        self.assertEqual(field.cell_center_mm((0, 8)), (90.0, 1530.0))
+        self.assertEqual(field.cell_center_mm((0, 7)), (90.0, 1350.0))
         segments = field.wall_segments_mm()
         self.assertEqual(len(segments), len(field.walls))
 

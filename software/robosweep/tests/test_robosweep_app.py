@@ -46,13 +46,13 @@ class FakeUI:
 def open_field(walls=()):
     """自陣に内壁が無いフィールド。境界の壁も無い（迷路を借りる実機テスト相当）。"""
     return Field(
-        own_cells=frozenset((x, y) for x in range(8) for y in range(16)),
+        own_cells=frozenset((x, y) for x in range(16) for y in range(8)),
         walls={key: FULL_WALL for key in walls},
     )
 
 
 class TestPatrolRun(unittest.TestCase):
-    def make(self, *, ui=None, seed=1, duration=60.0, start_deg=90.0, **kwargs):
+    def make(self, *, ui=None, seed=1, duration=60.0, start_deg=270.0, **kwargs):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         self.log_path = Path(d.name) / "s.jsonl"
@@ -82,18 +82,18 @@ class TestPatrolRun(unittest.TestCase):
             self.assertFalse(run.base.wall_led_enabled)
 
     def test_goes_to_ball_and_stops_one_cell_short(self):
-        run = self.make(field=open_field(), ball_cells=[(0, 12)], duration=20.0)
+        run = self.make(field=open_field(), ball_cells=[(0, 3)], duration=20.0)
         run.run()
         first = self.events("ball_reached")[0]
-        self.assertEqual(first["target"], [0, 12])
-        self.assertEqual((first["cell"], first["heading"]), ([0, 11], "NORTH"))
-        self.assertNotIn((0, 12), run.base.visited)
+        self.assertEqual(first["target"], [0, 3])
+        self.assertEqual((first["cell"], first["heading"]), ([0, 4], "SOUTH"))
+        self.assertNotIn((0, 3), run.base.visited)
 
     def test_never_crosses_boundary_even_without_wall(self):
-        run = self.make(field=open_field(), ball_cells=[], duration=300.0, start_deg=0.0)
+        run = self.make(field=open_field(), ball_cells=[], duration=300.0, start_deg=90.0)
         run.run()
-        cols = {x for x, _ in run.base.visited}
-        self.assertEqual(max(cols), 7)
+        self.assertEqual(max(y for _, y in run.base.visited), 7)
+        self.assertGreater(max(x for x, _ in run.base.visited), 7)
 
     def test_eiffel_outage_falls_back_to_sensors(self):
         run = self.make(ball_cells=[])
@@ -102,12 +102,24 @@ class TestPatrolRun(unittest.TestCase):
         self.assertGreater(len(set(run.base.visited)), 10)
         self.assertEqual(len(self.events("map_timeout")), 1)
 
+    def test_waits_until_whole_map_is_confirmed(self):
+        # 2台が共有する col7/8 の辺だけが確定した時点で走り出さない。
+        run = self.make(field=open_field(), ball_cells=[], duration=5.0)
+        run.run()
+        self.assertEqual(self.events("map_ready")[0]["own_cells"], 128)
+
+    def test_one_dead_unit_does_not_block_start(self):
+        run = self.make(field=open_field(), ball_cells=[], duration=5.0)
+        run.eiffel_sim.set_outage("eiffel_se", 0.0, 1e6)
+        run.run()
+        self.assertEqual(self.events("map_ready")[0]["own_cells"], 72)  # col7 の東辺も見えるので col8 まで
+
     def test_front_sensor_stops_robot_when_map_misses_wall(self):
-        # (0,8) の北に壁があるのに、Eiffel は開放と報告する。
-        run = self.make(field=open_field(), ball_cells=[(0, 12)], duration=20.0)
-        run.base.maze.set_wall(0, 8, Direction.NORTH, WallState.WALL)
+        # (0,7) の南に壁があるのに、Eiffel は開放と報告する。
+        run = self.make(field=open_field(), ball_cells=[(0, 3)], duration=20.0)
+        run.base.maze.set_wall(0, 7, Direction.SOUTH, WallState.WALL)
         self.assertEqual(run.run(), MissionState.FINISH)
-        self.assertEqual(run.field_map.wall(0, 8, Direction.NORTH), WallState.WALL)
+        self.assertEqual(run.field_map.wall(0, 7, Direction.SOUTH), WallState.WALL)
         self.assertTrue(self.events("ball_reached"))  # 迂回して着く
 
     def test_no_eiffel_access_before_start(self):
@@ -130,7 +142,7 @@ class TestPatrolRun(unittest.TestCase):
     def test_quit_before_start_does_not_move(self):
         run = self.make(ui=FakeUI(go=False))
         self.assertEqual(run.run(), MissionState.SAFE_STOP)
-        self.assertEqual(run.base.visited, [(0, 8)])
+        self.assertEqual(run.base.visited, [(0, 7)])
 
     def test_low_battery_and_dead_sensor_stop(self):
         run = self.make()
@@ -152,7 +164,7 @@ class TestPatrolRun(unittest.TestCase):
         run = self.make(field=open_field(), ball_cells=[])
         run.config.drive_distance_scale = 1.05
         run.base.stop_at = lambda v, a, d: setattr(self, "commanded", d)
-        run._forward_one_cell((0, 9))
+        run._forward_one_cell((0, 6))
         self.assertAlmostEqual(self.commanded, 189.0)
 
     def test_heading_from_deg(self):

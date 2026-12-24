@@ -73,7 +73,7 @@ _DIR_VECTORS = {"N": (0, 1), "E": (1, 0), "S": (0, -1), "W": (-1, 0)}
 _HEADING_DEG = {"E": 0.0, "N": 90.0, "W": 180.0, "S": 270.0}
 _COVERAGE = {
     "eiffel_sw": [(c, r) for r in range(0, 8) for c in range(0, 8)],
-    "eiffel_nw": [(c, r) for r in range(8, 16) for c in range(0, 8)],
+    "eiffel_se": [(c, r) for r in range(0, 8) for c in range(8, 16)],
 }
 
 
@@ -633,11 +633,11 @@ class MatchEnvironment:
         if cell in self.field.opponent_cells:
             self.opponent_balls += 1
             self.throw_opponent_landings += 1
-            # 境界線（col7/8間 = x=1440mm）からの奥行き。飛距離1セルでは
-            # 隣セル（col8）に落ちるのが通常で、相手がすぐ拾い返せる。
-            depth_mm = land_x - (self.field.size // 2) * self.field.cell_mm
+            # 境界線（row7/8間 = y=1440mm）からの奥行き。飛距離1セルでは
+            # 隣セル（row8）に落ちるのが通常で、相手がすぐ拾い返せる。
+            depth_mm = land_y - (self.field.size // 2) * self.field.cell_mm
             self._throw_landing_depths.append(depth_mm)
-            if cell[0] == self.field.size // 2:
+            if cell[1] == self.field.size // 2:
                 self.throw_adjacent_landings += 1
             return
         # 自陣に戻ってきたボールは再び回収対象になる。

@@ -167,9 +167,9 @@ def status(balls, last_update="2026-12-24T10:00:00", **extra):
 
 
 class TestEiffelCheck(unittest.TestCase):
-    def run_main(self, sw, nw, *extra):
+    def run_main(self, sw, se, *extra):
         def inner(url, timeout_s):
-            reply = sw if "sw" in url else nw
+            reply = sw if "sw" in url else se
             if isinstance(reply, Exception):
                 raise reply
             return reply
@@ -184,30 +184,30 @@ class TestEiffelCheck(unittest.TestCase):
         return code, summary, raw
 
     def test_expected_balls_match_through_transform(self):
-        # 北西側は row' = 15 - row なので、全体 (5,12) はローカル (5,3)。
+        # Eiffel 2 は col' = 15 - col なので、全体 (12,5) はローカル (3,5)。
         code, s, raw = self.run_main(
-            status([(2, 3)]), status([(5, 3)]),
-            "--expect-ball", "2,3", "--expect-ball", "5,12")
+            status([(2, 3)]), status([(3, 5)]),
+            "--expect-ball", "2,3", "--expect-ball", "12,5")
         self.assertEqual(code, 0)
         self.assertEqual({r["result"] for r in s["transform"].values()}, {"一致"})
         self.assertEqual(len(raw), 2)
         self.assertEqual(raw[0]["status"]["balls"][0]["col"], 2)
 
     def test_wrong_orientation_is_diagnosed(self):
-        # 実機の向きが想定と違い、全体 (5,12) がローカル (5,4) で見えた。
+        # 実機の向きが想定と違い、全体 (12,5) がローカル (4,5) で見えた。
         code, s, _ = self.run_main(
-            status([]), status([(5, 4)]), "--expect-ball", "5,12")
+            status([]), status([(4, 5)]), "--expect-ball", "12,5")
         self.assertEqual(code, 1)
-        nw = s["transform"]["eiffel_nw"]
-        self.assertEqual(nw["result"], "不一致")
-        self.assertIn("そのまま", nw["matching_orientations"])
+        se = s["transform"]["eiffel_se"]
+        self.assertEqual(se["result"], "不一致")
+        self.assertIn("そのまま", se["matching_orientations"])
         self.assertEqual(s["transform"]["eiffel_sw"]["result"], "未確認")
 
     def test_one_unit_down(self):
         code, s, raw = self.run_main(status([]), ConnectionError("refused"))
         self.assertEqual(code, 1)
-        self.assertEqual(s["units"]["eiffel_nw"]["errors"], 1)
-        self.assertIsNone(s["units"]["eiffel_nw"]["rtt_ms_median"])
+        self.assertEqual(s["units"]["eiffel_se"]["errors"], 1)
+        self.assertIsNone(s["units"]["eiffel_se"]["rtt_ms_median"])
         self.assertTrue(any("refused" in w for w in s["warnings"]))
         self.assertTrue(any(r.get("error") == "refused" for r in raw))
 

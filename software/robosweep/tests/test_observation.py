@@ -29,7 +29,7 @@ class TestWallSensor(unittest.TestCase):
         )
         left_of = {"N": "W", "W": "S", "S": "E", "E": "N"}
         right_of = {"N": "E", "E": "S", "S": "W", "W": "N"}
-        for cell in [(0, 8), (3, 3), (7, 0), (15, 6)]:
+        for cell in [(0, 7), (3, 3), (7, 0), (15, 6)]:
             for heading in "NESW":
                 obs = sensor.observe(cell, heading)
                 self.assertEqual(

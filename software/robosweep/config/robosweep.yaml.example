@@ -4,15 +4,16 @@
 # --- Eiffel 接続先 ---
 # name は変えないこと（ログ・担当領域の対応に使う）。host だけ実際の値にする。
 # 参考: 2026-08-30 時点の実機は1号機 172.20.10.4 / 2号機 172.20.10.5。
-# どちらが南西・北西かは tools/eiffel_check.py で確かめる。
+# eiffel_sw = Eiffel 1（左下 (0,0)）、eiffel_se = Eiffel 2（右下 (15,0)）。
+# 実際の対応と向きは tools/eiffel_check.py で確かめる。
 eiffel_endpoints:
   - {name: eiffel_sw, host: 172.20.10.4, port: 5000, mirror_axis: ""}
-  - {name: eiffel_nw, host: 172.20.10.5, port: 5000, mirror_axis: row}
+  - {name: eiffel_se, host: 172.20.10.5, port: 5000, mirror_axis: col}
 eiffel_http_timeout_s: 0.3
 
 # --- スタート姿勢（0=東、90=北、180=西、270=南） ---
-start_cell: [0, 8]
-start_heading_deg: 90.0
+start_cell: [0, 7]
+start_heading_deg: 270.0
 
 # --- 走行 ---
 drive_speed_mmps: 300.0

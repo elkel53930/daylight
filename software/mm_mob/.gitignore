@@ -1,0 +1,8 @@
+# arduino-cli ビルド成果物 (差分ビルド用オブジェクトファイル)
+.build/
+
+# arduino-cli コア・ライブラリコンパイルキャッシュ
+.build_cache/
+
+# 旋回診断ログ(高レートテレメトリ取得時のCSV)
+turn_diag_*.csv

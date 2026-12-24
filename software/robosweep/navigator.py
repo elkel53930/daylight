@@ -51,7 +51,7 @@ class Navigator:
         self.field_map = field_map
         if pose is None:
             sx, sy = field_map.start_cell
-            pose = Pose(x=sx, y=sy, heading=Direction.NORTH)
+            pose = Pose(x=sx, y=sy, heading=Direction.SOUTH)
         self.pose = pose
 
     @property

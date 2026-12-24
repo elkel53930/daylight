@@ -1,14 +1,14 @@
 """ランダムフィールド生成（真の壁配置・陣地形状）。
 
 設計案 第6.1節。フィールドは16x16セル（1セル180mm）。陣地は
-左右半分（各8x16の長方形）で、境界線はまっすぐである
-（2026-12-24 本人訂正、競技写真）。座標系では自陣地を西半分
-col0-7 / row0-15、相手陣地を東半分 col8-15 とし、境界は
-col7/8 間の直線。境界沿いの壁は全面壁（開口なし）として扱い、
-投擲は境界に隣接する自陣セル（col7）から東向きに壁越しで
-隣セル（col8）へ入れる前提とする（飛距離は1セル分）。
-スタートセル (0,8) は自陣地西辺中央。Eiffel 2台は自陣地の
-南西隅 (0,0) と北西隅 (0,16) から各8x8（row0-7 / row8-15）を
+南北半分（各16x8の長方形）で、境界線はまっすぐである
+（2026-12-25 本人確認済み）。自陣地は南半分 col0-15 / row0-7、
+相手陣地は北半分 row8-15 で、境界は row7/8 間の直線。
+境界沿いの壁は全面壁（開口なし）として扱い、投擲は境界に
+隣接する自陣セル (x,7) から北向きに壁越しで隣セル (x,8) へ
+入れる前提とする（飛距離は1セル分）。
+スタートセル (0,7) は自陣地の左上隅で、南向き。Eiffel 1 は
+左下 (0,0)、Eiffel 2 は右下 (15,0) から各8x8（col0-7 / col8-15）を
 監視し、自陣地全体を覆う。
 
 座標系（M1 と統一）:
@@ -20,7 +20,7 @@ col7/8 間の直線。境界沿いの壁は全面壁（開口なし）として�
   垂直辺 ("v", gx, row)（gx は格子線 x=0..16）。
 
 壁の生成方式:
-- 外周と陣地境界（col7/8 間の16辺）は全て全面壁。
+- 外周と陣地境界（row7/8 間の16辺）は全て全面壁。
   境界をまたぐ開放辺は無い（物理的分断）。
 - 自陣地内部の壁は迷路状に生成する。自陣地セルの隣接グラフの
   ランダム全域木を開放辺とし（全セル到達可能を保証）、木以外の辺は
@@ -46,7 +46,7 @@ EdgeKey = Tuple[str, int, int]
 
 FIELD_SIZE = 16
 CELL_MM = 180.0
-START_CELL: Cell = (0, 8)
+START_CELL: Cell = (0, 7)
 MAX_WALL_TOTAL_M = 60.0  # 規定: 壁全長60m以下
 
 _DIR_VECTORS = {"N": (0, 1), "E": (1, 0), "S": (0, -1), "W": (-1, 0)}
@@ -318,8 +318,8 @@ class Field:
 def validate(field_obj: Field) -> List[str]:
     """生成フィールドが規定条件を満たすか検証する。
 
-    条件: 自陣地128セル（西半分8x16長方形）・中心点対称・
-    スタート (0,8) が自陣地内・境界は直線で全面壁（陣地をまたぐ
+    条件: 自陣地128セル（南半分16x8長方形）・中心点対称・
+    スタート (0,7) が自陣地内・境界は直線で全面壁（陣地をまたぐ
     開放辺なし）・自陣地内全セル到達可能・壁全長60m以下・
     外周壁あり・壁配置の中心点対称。
     """
@@ -340,12 +340,12 @@ def validate(field_obj: Field) -> List[str]:
             break
     if field_obj.start_cell not in own:
         errors.append(f"start cell {field_obj.start_cell} not in own territory")
-    # 境界直線化: 自陣地は西半分 col0-7 の長方形であること。
+    # 境界直線化: 自陣地は南半分 row0-7 の長方形であること。
     expected_own = {
-        (x, y) for x in range(size // 2) for y in range(size)
+        (x, y) for x in range(size) for y in range(size // 2)
     }
     if own != expected_own:
-        errors.append("own territory is not the west-half 8x16 rectangle")
+        errors.append("own territory is not the south-half 16x8 rectangle")
 
     # 境界分断: 陣地をまたぐ辺は全て壁。
     for key in field_obj.boundary_edges():
@@ -394,9 +394,9 @@ def generate_field(
     rng = random.Random(seed)
     size = FIELD_SIZE
 
-    # 自陣地は西半分（8x16長方形）。境界は col7/8 間の直線。
+    # 自陣地は南半分（16x8長方形）。境界は row7/8 間の直線。
     own: Set[Cell] = {
-        (x, y) for x in range(size // 2) for y in range(size)
+        (x, y) for x in range(size) for y in range(size // 2)
     }
 
     walls: Dict[EdgeKey, WallSegment] = {}

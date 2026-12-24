@@ -2,19 +2,19 @@
 
 設計案 第6.4節。真の壁配置・ボール連続座標から、実機と同じ形式の
 status.json を各 Eiffel の「ローカル座標」で生成する。座標変換
-（北西側の鏡像 row'=15-row、壁南北入替）は eiffel_client 側が
+（Eiffel 2 の鏡像 col'=15-col、壁東西入替）は eiffel_client 側が
 行うため、ここでは逆変換してローカル座標で出す:
 
-自陣地は西半分 col0-7 / row0-15（8x16、境界は col7/8 間の直線）。
+自陣地は南半分 col0-15 / row0-7（16x8、境界は row7/8 間の直線）。
 Eiffel 2台で自陣地を覆う:
-- eiffel_sw（南西隅 (0,0)、北東向き）: 担当は全体 col0-7 / row0-7。
+- eiffel_sw（Eiffel 1、左下 (0,0)、北東向き）: 担当は全体 col0-7 / row0-7。
   ローカル座標 = 全体座標そのまま。
-- eiffel_nw（北西隅 (0,16)、南東向き）: 担当は全体 col0-7 / row8-15。
-  ローカル col = 全体 col、ローカル row = 15 - 全体 row。
-  ローカル壁 N = 全体壁 S、ローカル壁 S = 全体壁 N（E/W はそのまま）。
+- eiffel_se（Eiffel 2、右下 (15,0)、北西向き）: 担当は全体 col8-15 / row0-7。
+  ローカル col = 15 - 全体 col、ローカル row = 全体 row。
+  ローカル壁 E = 全体壁 W、ローカル壁 W = 全体壁 E（N/S はそのまま）。
   これは eiffel_client.transform_cell / transform_ball の逆変換であり、
   クライアントを通すと全体座標へ戻る（テストで固定する）。
-  本人の「(16,0) 側」表記との対応は実機確認が必要。
+  実機の Eiffel 2 が同じ向きで返すかは未確認。
 
 再現する誤差要素（係数は EiffelNoiseParams で差し替え、全てゼロなら
 完全観測になる）:
@@ -60,9 +60,8 @@ RobotCellProvider = Callable[[], Optional[Cell]]
 # 台の定義: (名前, 鏡像軸, 担当する全体 col 範囲, 担当する全体 row 範囲)。
 UNITS = (
     ("eiffel_sw", "", range(0, 8), range(0, 8)),
-    ("eiffel_nw", "row", range(0, 8), range(8, 16)),
+    ("eiffel_se", "col", range(8, 16), range(0, 8)),
 )
-COVERAGE_COLS = range(0, 8)
 _EPOCH = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 
@@ -181,8 +180,8 @@ class EiffelSim:
 
     def _unit_from_url(self, url: str) -> str:
         lowered = url.lower()
-        if "eiffel_nw" in lowered or "eiffel-nw" in lowered:
-            return "eiffel_nw"
+        if "eiffel_se" in lowered or "eiffel-se" in lowered:
+            return "eiffel_se"
         if "eiffel_sw" in lowered or "eiffel-sw" in lowered:
             return "eiffel_sw"
         raise ValueError(f"cannot determine eiffel unit from url: {url}")
@@ -303,27 +302,27 @@ class EiffelSim:
                     d: self.rng.random() >= self.params.walls_invalid_prob
                     for d in "NESW"
                 }
-                if unit.mirror_axis == "row":
-                    local_row = (self.field.size - 1) - row
+                if unit.mirror_axis == "col":
+                    local_col = (self.field.size - 1) - col
                     walls = {
-                        "N": global_walls["S"],
-                        "S": global_walls["N"],
-                        "E": global_walls["E"],
-                        "W": global_walls["W"],
+                        "N": global_walls["N"],
+                        "S": global_walls["S"],
+                        "E": global_walls["W"],
+                        "W": global_walls["E"],
                     }
                     valid = {
-                        "N": global_valid["S"],
-                        "S": global_valid["N"],
-                        "E": global_valid["E"],
-                        "W": global_valid["W"],
+                        "N": global_valid["N"],
+                        "S": global_valid["S"],
+                        "E": global_valid["W"],
+                        "W": global_valid["E"],
                     }
                 else:
-                    local_row = row
+                    local_col = col
                     walls, valid = global_walls, global_valid
                 cells.append(
                     {
-                        "col": col,
-                        "row": local_row,
+                        "col": local_col,
+                        "row": row,
                         "walls": walls,
                         "walls_valid": valid,
                     }
@@ -403,12 +402,12 @@ class EiffelSim:
 
         balls = []
         for (col, row), frac in sorted(reported.items()):
-            local_row = (
-                (self.field.size - 1) - row
-                if unit.mirror_axis == "row" else row
+            local_col = (
+                (self.field.size - 1) - col
+                if unit.mirror_axis == "col" else col
             )
             balls.append(
-                {"col": col, "row": local_row, "yellow_frac": frac}
+                {"col": local_col, "row": row, "yellow_frac": frac}
             )
         balls.sort(key=lambda b: (b["row"], b["col"]))
         return balls

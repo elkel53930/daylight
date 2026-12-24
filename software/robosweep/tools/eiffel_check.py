@@ -3,8 +3,8 @@
 
     python3 eiffel_check.py                      # 10秒間取得して要約
     python3 eiffel_check.py --duration 60
-    # 座標変換の確認: 全体座標 (2,3) と (5,12) にだけボールを置いて
-    python3 eiffel_check.py --expect-ball 2,3 --expect-ball 5,12
+    # 座標変換の確認: 全体座標 (2,3) と (12,5) にだけボールを置いて
+    python3 eiffel_check.py --expect-ball 2,3 --expect-ball 12,5
 
 保存物: logs/eiffel_<日時>.jsonl（全応答の生データ）と .json（要約）。
 
