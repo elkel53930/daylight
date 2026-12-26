@@ -22,6 +22,7 @@ from mission import DEFAULTS, MissionError, plan_route
 from tests.test_goto_ball import _open_status
 
 START = LinerPose(0, 7, Direction.S)
+STOP_AT = 400.0  # 模擬の試合を人が止める時刻[s]
 
 
 def _maze():
@@ -62,15 +63,17 @@ class World:
         self.later = []                # (時刻, マス)
         self.offline_until = -1.0
         self.visible = True
+        self.drain = 0.0               # 電圧の下がり方[V/s]
 
     # --- Eiffel ---
-    def lock(self, start, check):
+    def lock(self, start):
         self.log.append(("lock", self.clock.t))
         return MAZE
 
-    def observe(self, check):
+    def observe(self):
         self.clock.sleep(3.0)
-        check()
+        if self.clock.t > STOP_AT:
+            raise KeyboardInterrupt  # 人が止める
         if self.clock.t < self.offline_until:
             raise eiffel_client.EiffelUnavailable("test")
         for t, b in self.later:
@@ -89,10 +92,10 @@ class World:
     def beep(self):
         pass
 
-    def start_timer(self, s):
-        self.log.append(("start", self.clock.t))
+    def battery_v(self):
+        return 8.0 - self.clock.t * self.drain
 
-    def drive(self, snap, pose, leg, timeout_s):
+    def drive(self, snap, pose, leg):
         assert (pose.cell, pose.heading) == (self.cell, self.heading), "姿勢の食い違い"
         assert leg.goal not in self.balls, "ボールのあるマスへ走った"
         cells = plan_route(snap, pose.cell, leg.launch, leg.goal, DEFAULTS,
@@ -139,7 +142,10 @@ class World:
         m = match.Match(self, self, copy.deepcopy(DEFAULTS), START,
                         clock=self.clock, sleep=self.clock.sleep)
         with redirect_stdout(io.StringIO()):
-            self.rc = m.run()
+            try:
+                self.rc = m.run()
+            except KeyboardInterrupt:
+                self.rc = 0
         self.match = m
         return self
 
@@ -148,14 +154,14 @@ class World:
 
 
 class TestMatch(unittest.TestCase):
-    def test_two_balls_then_waits_until_six_minutes(self):
+    def test_two_balls_then_waits_until_stopped(self):
         w = World([(5, 3), (12, 2)]).run()
         self.assertEqual(w.rc, 0)
         self.assertEqual(len(w.kinds("fire")), 2)
         self.assertEqual(w.balls, {})
-        start = w.kinds("start")[0][1]
+        start = w.match.t0
         self.assertGreaterEqual(w.kinds("lock")[0][1], start + 2.0)  # 2秒待ってから固定
-        self.assertLess(w.clock.t - start, match.MATCH_S + 10)
+        self.assertGreater(w.clock.t, STOP_AT)
         self.assertEqual(w.log[-1], ("safe",))
 
     def test_retry_goes_back_to_approach(self):
@@ -187,6 +193,12 @@ class TestMatch(unittest.TestCase):
         self.assertEqual(w.run().rc, 1)
         self.assertEqual(len(w.kinds("catch")), 4)
 
+    def test_touching_second_ball_is_avoided(self):
+        """隣り合う2個を1つとみなしても、1個目を運ぶ間に2個目へ当たらない。"""
+        w = World([(7, 5), (7, 6), (7, 7)]).run()  # drive() がボールのマスの通過を調べる
+        self.assertEqual(w.rc, 0)
+        self.assertEqual(len(w.kinds("fire")), 3)
+
     def test_new_ball_after_waiting(self):
         w = World([])
         w.later = [(40.0, (9, 4))]
@@ -203,15 +215,36 @@ class TestMatch(unittest.TestCase):
         w = World([(5, 3)])
         w.visible = False
         w.run()
-        self.assertEqual(len(w.kinds("approach")), 1)
         self.assertEqual(w.kinds("catch"), [])
+        # 狙い直しは間をおいて行う(400秒間で高々30回)。
+        self.assertLess(len(w.kinds("approach")), 30)
+
+    def test_ignored_ball_is_tried_again(self):
+        w = World([(5, 3), (12, 2)])
+        seen = iter([False])
+        original = w.approach
+        w.approach = lambda f: original(f) and next(seen, True)
+        w.run()
+        self.assertEqual(len(w.kinds("fire")), 2)
+
+    def test_ball_blocking_the_way_out_is_taken_first(self):
+        w = World([(15, 6), (5, 3), (10, 5), (11, 6)]).run()
+        self.assertEqual(w.rc, 0)
+        self.assertGreaterEqual(len(w.kinds("fire")), 3)
+
+    def test_stops_on_low_battery(self):
+        w = World([])
+        w.drain = 0.01
+        self.assertEqual(w.run().rc, 2)
+        self.assertLess(w.clock.t, 150)
+        self.assertEqual(w.log[-1], ("safe",))
 
     def test_gate_must_be_seen_before_it_opens(self):
         w = World([], gate_opens=-1.0)
         with mock.patch.object(w, "front",
                                lambda: 2 if w.clock.t < 5 or w.clock.t > 9 else 800):
             w.run()
-        self.assertGreater(w.kinds("start")[0][1], 9.0)
+        self.assertGreater(w.match.t0, 9.0)
 
 
 class TestBalls(unittest.TestCase):
@@ -219,7 +252,7 @@ class TestBalls(unittest.TestCase):
         self.assertEqual(len(match.real_balls({(8, 6): .19, (9, 5): .33, (9, 6): .18})), 1)
 
     def test_noise_and_large_area_rejected(self):
-        self.assertEqual(match.real_balls({(3, 3): 0.08}), [])
+        self.assertEqual(match.real_balls({(3, 3): 0.05}), [])
         self.assertEqual(match.real_balls({(0, y): 0.4 for y in range(5)}), [])
 
     def test_same_layout(self):
@@ -263,7 +296,7 @@ class FakeEiffel(match.Eiffel):
 class TestEiffelLock(unittest.TestCase):
     def _lock(self, ei):
         with mock.patch.object(match.time, "sleep"), redirect_stdout(io.StringIO()):
-            return ei.lock(START, lambda: None)
+            return ei.lock(START)
 
     def test_lock_survives_disconnect(self):
         ei = FakeEiffel()

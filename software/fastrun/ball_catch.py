@@ -45,7 +45,7 @@ DIA_TOL_PX = 4.0
 CENTER_TOL_PX = 6.0
 MAX_STEPS = 12
 MAX_TURN_DEG = 60.0     # 隣のマスのボールなら、この範囲に必ず入る
-MAX_FORWARD_MM = 130.0  # 隣のマスの奥の境目(マス中心から270mm)のボールで約110mm進む
+MAX_FORWARD_MM = 180.0  # 1マス分。隣のマスの奥の境目のボールで約110〜140mm進む(実測)
 MAX_BACK_MM = 40.0
 
 

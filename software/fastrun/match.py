@@ -8,7 +8,8 @@
   6-9. カメラで位置を合わせてキャッチ。失敗したら位置合わせからやり直す(最大3回)
   10-13. 動いた分を戻し、recenter して、自陣の北端 (x,7) から北へ発射
   14-16. 次のボールへ。なければ、見つかって3秒間変わらなくなるまで待つ
-競技開始から6分で自動停止する。経路は、検出した全てのボールのマスを避ける。
+止めるまで(Ctrl-C / SIGTERM)続ける。電池が減ったときと、手順9では自分で止まる。
+経路は、検出した全てのボールのマスを避ける。
 
 使い方:
     match.py --dry-run     # Eiffel の情報で、今ならどう動くかを表示(動かさない)
@@ -42,18 +43,15 @@ from planner import PlannerConfig
 Cell = Tuple[int, int]
 Balls = Dict[Cell, float]  # マス → 黄色の割合
 
-MATCH_S = 360.0          # 競技開始からの自動停止
+BATTERY_MIN_V = 6.7      # これを下回ったら止まって充電を待つ(ユーザー指定)
 GATE_SETTLE_S = 2.0
 GATE_MIN = 100           # 前壁センサがこれ以上ならゲートあり(正対で約650、斜めで217、なしで0〜2)
 POST_TIMEOUT_S = 15.0
 MAX_RETRY = 3            # 最初の1回を除くやり直し回数
+IGNORE_S = 10.0          # 寄れなかったボールを、ほかに行けるボールがないとき無視し続ける時間
 STABLE_S = 3.0           # 待機後、ボール情報がこの時間変わらなければ動く
-MIN_FRAC = 0.10          # まとまりの最大値がこれ未満なら誤検出とみなす
+MIN_FRAC = 0.07          # まとまりの最大値がこれ未満なら誤検出とみなす(境目のボールで0.098の実測あり)
 MAX_CLUSTER = 4          # これより広がっていたらボールではない(手・機材など)
-
-
-class TimeUp(BaseException):
-    """競技時間の終了。途中の `except Exception` に握りつぶされないよう BaseException。"""
 
 
 # ----- ボール情報の整理(純関数) -----
@@ -149,9 +147,14 @@ def choose_ball(snap, balls: Balls, pose: LinerPose, cfg: dict,
             picks.append(by_cell[brightest(reachable, seen)])
     for cand in sorted(picks):
         try:
-            return cand, plan_leg(snap, pose, cand.stop, cfg, seen)
+            leg = plan_leg(snap, pose, cand.stop, cfg, seen)
+            # 取った後に発射位置まで運べるか。別のボールにふさがれるなら、そちらが先。
+            target = next(c for c in clusters(seen) if cand.ball in c)
+            choose_fire_leg(snap, LinerPose(*cand.stop, Direction[cand.facing]), cfg,
+                            set(seen) - target)
+            return cand, leg
         except MissionError as e:
-            print(f"[plan] ボール{cand.ball} へは走れません: {e}")
+            print(f"[plan] ボール{cand.ball} は後回し: {e}")
     return None
 
 
@@ -229,16 +232,15 @@ class Eiffel:
         return {(int(b["col"]), int(b["row"])): float(b.get("yellow_frac", 0.0))
                 for b in d.get("balls", [])}
 
-    def updates(self, n: int, check, timeout_s: float = 8.0) -> List[dict]:
+    def updates(self, n: int, timeout_s: float = 8.0) -> List[dict]:
         """これから新しく更新される n 回分の状態。timeout で得られた分だけ返す。
 
-        通信の失敗は timeout まで再試行する。check() は競技時間の確認。
+        通信の失敗は timeout まで再試行する。
         """
         out: List[dict] = []
         last = None
         end = time.monotonic() + timeout_s
         while len(out) < n and time.monotonic() < end:
-            check()
             try:
                 s = self.status()
             except eiffel_client.EiffelUnavailable as e:
@@ -251,12 +253,12 @@ class Eiffel:
             time.sleep(0.1)
         return out
 
-    def observe(self, check) -> Balls:
+    def observe(self) -> Balls:
         """新しい3回分のうち、過半数に出たボールだけを返す。"""
         ready, self._ready = self._ready, None
         if ready is not None:
             return ready
-        frames = self.updates(3, check)
+        frames = self.updates(3)
         if len(frames) < 2:
             raise eiffel_client.EiffelUnavailable("Eiffel の更新が止まっています")
         return self._majority(frames)
@@ -273,8 +275,8 @@ class Eiffel:
     def unlock(self) -> None:
         self._post("/walls/unlock")
 
-    def lock(self, start: Optional[LinerPose], check):
-        """今の壁情報を固定し、その迷路を返す。時間切れまで繰り返す。
+    def lock(self, start: Optional[LinerPose]):
+        """今の壁情報を固定し、その迷路を返す。できるまで繰り返す。
 
         start を渡すと、その正面(ゲートの場所)に壁が残っていれば固定し直す。
 
@@ -282,18 +284,16 @@ class Eiffel:
         直後の observe() がすぐ返せるようにする。
         """
         while True:
-            check()
             try:
                 frames: List[dict] = []
                 with ThreadPoolExecutor(1) as pool:
                     job = pool.submit(self._post, "/walls/lock")
                     while not job.done():
-                        frames += self.updates(1, check, timeout_s=1.5)
+                        frames += self.updates(1, timeout_s=1.5)
                     job.result()
                 snap = None
                 end = time.monotonic() + 4.0
                 while snap is None and time.monotonic() < end:
-                    check()
                     try:
                         s = self.status()
                     except eiffel_client.EiffelUnavailable:
@@ -340,18 +340,15 @@ class Liner:
     def walls_led(self, on: bool) -> None:
         self.link.send(f"WALL,{int(on)}")
 
-    def start_timer(self, seconds: float) -> None:
-        """時間が来たら、どの動作の途中でも TimeUp で止める。"""
-        def up(*_):
-            raise TimeUp()
-        signal.signal(signal.SIGALRM, up)
-        signal.setitimer(signal.ITIMER_REAL, seconds)
+    def battery_v(self) -> Optional[float]:
+        s = self.link.read_sen()
+        return None if s is None else s["vbatt"]
 
     def beep(self) -> None:
         from notify import beep
         beep()
 
-    def drive(self, snap, pose: LinerPose, leg: Leg, timeout_s: float) -> LinerPose:
+    def drive(self, snap, pose: LinerPose, leg: Leg) -> LinerPose:
         """手順5/11/12: recenter して走る。leg が空なら recenter だけ行う。"""
         from mission import drive_leg, recenter_before_drive
         camera = any(available_faces(snap.wm, *pose.cell))
@@ -360,7 +357,7 @@ class Liner:
                                   camera=camera)
             return replace(pose, heading=leg.launch)
         r = drive_leg(self.link, self.cam, snap.wm, self.cfg, pose, leg.launch,
-                      list(leg.segs), leg.goal, timeout_s=timeout_s,
+                      list(leg.segs), leg.goal,
                       camera_recenter=camera)
         if r.collision is not None or not r.reached:
             raise MissionError(f"走行に失敗しました(衝突={r.collision})。ログ: {r.log_path}")
@@ -387,7 +384,6 @@ class Liner:
         return self.hand.fire()
 
     def safe(self) -> None:
-        signal.setitimer(signal.ITIMER_REAL, 0)
         self.link.send("")  # 送信の途中で中断されていても、次の停止命令を壊さない
         self.link.stop()
         self.hand.safe()
@@ -404,16 +400,14 @@ class Match:
         self.clock, self.sleep = clock, sleep
         self.t0: Optional[float] = None
         self.snap = None
-        self.ghosts: Set[Cell] = set()  # 行っても見えなかった検出
+        self.ghosts: Set[Cell] = set()  # 行っても寄れなかった検出(しばらく無視)
         self.fired = 0
         self.failed = 0                 # 続けてキャッチに失敗した回数(選び直しても数え続ける)
 
-    def remaining(self) -> float:
-        return MATCH_S if self.t0 is None else self.t0 + MATCH_S - self.clock()
-
-    def check(self) -> None:
-        if self.remaining() <= 0:
-            raise TimeUp()
+    def check_battery(self) -> None:
+        v = self.liner.battery_v()
+        if v is not None and v < BATTERY_MIN_V:
+            raise MissionError(f"電池が {v:.2f}V です。充電してください(発射 {self.fired}個)")
 
     def log(self, msg: str) -> None:
         t = "待機" if self.t0 is None else f"{self.clock() - self.t0:5.1f}s"
@@ -445,14 +439,13 @@ class Match:
                 opened = opened + 1 if v < base * 0.25 else 0
             self.sleep(0.02)
         self.t0 = self.clock()
-        self.liner.start_timer(MATCH_S)
         self.liner.walls_led(False)
         self.log("ゲートが開きました。競技開始")
         self.liner.beep()
         self.sleep(max(0.0, self.t0 + GATE_SETTLE_S - self.clock()))
 
     def observe(self) -> Balls:
-        balls = {c: f for c, f in self.eiffel.observe(self.check).items()
+        balls = {c: f for c, f in self.eiffel.observe().items()
                  if c != self.pose.cell}
         self.ghosts &= set(balls)  # 消えた誤検出は忘れる
         return balls
@@ -464,7 +457,7 @@ class Match:
         layout: Optional[List[Cell]] = None
         since = 0.0
         while True:
-            self.check()
+            self.check_battery()
             balls = self.observe()
             now = self.clock()
             new = sorted(brightest(c, balls) for c in real_balls(balls))
@@ -476,6 +469,34 @@ class Match:
             picked = choose_ball(self.snap, balls, self.pose, self.cfg, self.ghosts)
             if picked:
                 return (balls, *picked)
+            if self.ghosts and now - since >= IGNORE_S:
+                self.log("ほかに行けるボールがないので、寄れなかったボールを狙い直します")
+                self.ghosts.clear()
+
+    def plan_fire(self, others: Set[Cell], beside: Set[Cell]) -> Leg:
+        """ボールを持って発射位置へ行く経路。ふさがれていれば空くまで待つ。
+
+        others は回収前に見えた別のボール、beside は取ったボールと隣り合う検出。
+        """
+        told = False
+        while True:
+            try:
+                others = {c for c in others if near(c, self.pose.cell)} | {
+                    c for c in self.observe() if not near(c, self.pose.cell)}
+            except eiffel_client.EiffelUnavailable as e:
+                self.log(f"前のボール情報で走ります: {e}")
+            # 隣り合う検出には別のボールが混じることがある。まずそのマスも避け、
+            # 道がなければ(1個が境目に出ていただけとみて)通る。
+            for avoid in (others | beside, others):
+                try:
+                    return choose_fire_leg(self.snap, self.pose, self.cfg, avoid)
+                except MissionError:
+                    pass
+            if not told:
+                self.log("発射位置への道がボールでふさがれています。空くのを待ちます")
+                told = True
+            self.check_battery()
+            self.sleep(1.0)
 
     # 手順5-13
     def one_ball(self, balls: Balls, cand: Candidate, leg: Leg) -> bool:
@@ -483,11 +504,10 @@ class Match:
         facing = Direction[cand.facing]
         self.log(f"ボール{cand.ball} → 停止マス{cand.stop}({cand.n_cells}マス)")
         if leg.segs:
-            self.pose = self.liner.drive(self.snap, self.pose, leg, self.remaining())
+            self.pose = self.liner.drive(self.snap, self.pose, leg)
         held = False
         first = True
         while not held and self.failed <= MAX_RETRY:
-            self.check()
             if not self.liner.approach(facing):
                 if first:
                     self.log("ボールに寄れないので、この検出は無視します")
@@ -498,12 +518,10 @@ class Match:
                 self.pose = replace(self.pose, heading=facing)
                 return True
             first = False
-            self.check()
             held = self.liner.catch()
             if not held:
                 self.failed += 1
                 self.log(f"キャッチ失敗({self.failed}回目)")
-        self.check()
         self.liner.undo(facing)
         self.pose = replace(self.pose, heading=facing)
         if not held:
@@ -514,20 +532,15 @@ class Match:
 
         # 保持中のボールは Liner の近くに検出されるので、近くは回収前の情報を使う。
         target = next(c for c in clusters(balls) if cand.ball in c)
-        avoid = set(balls) - target
-        try:
-            avoid |= {c for c in self.observe() if not near(c, self.pose.cell)}
-        except eiffel_client.EiffelUnavailable as e:
-            self.log(f"回収前のボール情報で走ります: {e}")
-        fire_leg = choose_fire_leg(self.snap, self.pose, self.cfg, avoid)
+        fire_leg = self.plan_fire(set(balls) - target, target - {cand.ball})
         self.log(f"発射位置 {fire_leg.goal} へ")
-        self.pose = self.liner.drive(self.snap, self.pose, fire_leg, self.remaining())
-        self.check()
+        self.pose = self.liner.drive(self.snap, self.pose, fire_leg)
         self.liner.beep()
         self.liner.face(Direction.N)
         self.pose = replace(self.pose, heading=Direction.N)
         if self.liner.fire():
             self.fired += 1
+            self.ghosts.clear()  # 場所が変わったので、寄れなかったボールも狙い直す
             self.log(f"発射({self.fired}個目)")
         else:
             self.log("運ぶ途中でボールを落としました")
@@ -536,15 +549,14 @@ class Match:
     def start_now(self) -> None:
         """試験用: ゲートを待たずに始める。"""
         self.t0 = self.clock()
-        self.liner.start_timer(MATCH_S)
         self.log("ゲートなしで開始")
 
     def run(self, gate: bool = True) -> int:
         try:
             self.wait_gate() if gate else self.start_now()
-            self.snap = self.eiffel.lock(self.pose if gate else None, self.check)
+            self.snap = self.eiffel.lock(self.pose if gate else None)
             while True:
-                self.check()
+                self.check_battery()
                 try:
                     balls = self.observe()
                     picked = choose_ball(self.snap, balls, self.pose, self.cfg, self.ghosts)
@@ -555,13 +567,7 @@ class Match:
                     continue
                 if not self.one_ball(*todo):
                     return 1
-        except TimeUp:
-            self.log(f"{MATCH_S:.0f}秒経過。自動停止(発射 {self.fired}個)")
-            return 0
         except (MissionError, eiffel_client.EiffelError) as e:
-            if self.remaining() <= 0:
-                self.log(f"自動停止(発射 {self.fired}個)")
-                return 0
             self.log(f"中止: {e}")
             return 2
         finally:
@@ -571,12 +577,12 @@ class Match:
 def dry_run(cfg: dict, start: LinerPose) -> int:
     """今の Eiffel の情報で、最初のボールと発射位置を表示する。何も動かさない。"""
     ei = Eiffel(cfg)
-    frames = ei.updates(1, lambda: None)
+    frames = ei.updates(1)
     if not frames:
         print("Eiffel から情報を取れません")
         return 1
     snap = ei.snapshot(frames[-1])
-    balls = {c: f for c, f in ei.observe(lambda: None).items() if c != start.cell}
+    balls = {c: f for c, f in ei.observe().items() if c != start.cell}
     print("壁の固定:", frames[-1].get("walls_locked"), " 未検出マス:", snap.undetected_cells)
     print("検出:", {c: round(f, 2) for c, f in sorted(balls.items())})
     print("ボール:", [sorted(c) for c in real_balls(balls)])
