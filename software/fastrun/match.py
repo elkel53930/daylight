@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import signal
 import sys
 import time
@@ -621,9 +622,22 @@ def main() -> int:
     from mob_link import MobLink
     from notify import warn_before_move
 
+    # 2つ同時に動くと、同じ機体へ別々の命令を送ってしまう。終了すると自動で外れる。
+    (Path(__file__).parent / "logs").mkdir(exist_ok=True)
+    lock = open(Path(__file__).parent / "logs/match.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print("match.py はすでに動いています")
+        return 1
+
     def stop(*_):
+        # 停止処理の途中でもう一度止められても、最後までやり切る。
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
 
     eiffel = Eiffel(cfg)
     try:
