@@ -43,16 +43,7 @@ class Direction(IntEnum):
     @property
     def delta(self) -> Tuple[int, int]:
         """この向きへ1セル進んだときの (dx, dy)。北=+y に注意。"""
-        return {
-            Direction.N: (0, 1),
-            Direction.NE: (1, 1),
-            Direction.E: (1, 0),
-            Direction.SE: (1, -1),
-            Direction.S: (0, -1),
-            Direction.SW: (-1, -1),
-            Direction.W: (-1, 0),
-            Direction.NW: (-1, 1),
-        }[self]
+        return _DELTA[self]
 
     @property
     def is_diagonal(self) -> bool:
@@ -77,6 +68,10 @@ class Direction(IntEnum):
             Direction.W: math.pi,
             Direction.NW: 3 * math.pi / 4,
         }[self]
+
+
+# 経路探索で何十万回も引くので、毎回作らず表にしておく(値の順は N から時計回り)。
+_DELTA = ((0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1))
 
 
 def direction_from_delta(dx: int, dy: int) -> Direction:

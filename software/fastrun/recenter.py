@@ -166,11 +166,14 @@ def _jog(link, cmd: str, *, timeout_s: float = 9.0) -> bool:
     """JOG系コマンドを送り DONE を待つ(JOGだけは到達でDONEを返す)。"""
     print(f"jog send: {cmd}")
     t_wait = time.perf_counter()
+    link.trace = []
     link.send(cmd)
     done = link.wait_for("DONE", timeout_s=timeout_s) is not None
+    speeds = [round(float(p.split(",")[3]) / 2) for p in link.trace]  # 機体前後[mm/s]
+    link.trace = None
     print(
         f"jog result: {cmd} -> {'DONE' if done else 'TIMEOUT'} "
-        f"wait={time.perf_counter()-t_wait:.3f}s timeout={timeout_s:.1f}s"
+        f"wait={time.perf_counter()-t_wait:.3f}s timeout={timeout_s:.1f}s 速度={speeds}"
     )
     return done
 

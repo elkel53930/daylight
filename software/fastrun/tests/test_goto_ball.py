@@ -9,7 +9,8 @@ from eiffel_client import snapshot_from_status
 from geometry import Direction
 from goto_ball import balls_to_avoid, select_ball
 from maze import WallMap
-from mission import DEFAULTS, plan_route
+from mission import DEFAULTS, best_launch, compensate_lookahead, plan_route
+from planner import PlannerConfig
 
 
 def _cell(col, row, walls=None):
@@ -84,8 +85,11 @@ class TestSelectBall(unittest.TestCase):
             dx, dy = c.ball[0] - c.stop[0], c.ball[1] - c.stop[1]
             self.assertEqual(abs(dx) + abs(dy), 1)
             self.assertEqual(Direction[c.facing].delta, (dx, dy))
-            _, cells, _ = plan_route(snap, start, Direction.S, c.stop, self.cfg,
-                                     avoid=balls_to_avoid(balls, start))
+            avoid = balls_to_avoid(balls, start)
+            launch, _ = best_launch(snap.wm.with_blocked(avoid), start, Direction.S,
+                                    c.stop, PlannerConfig())
+            segs, cells, _ = plan_route(snap, start, launch, c.stop, self.cfg, avoid=avoid)
+            compensate_lookahead(segs)  # 実機で走れる(先頭と最後が直進の)経路である
             self.assertEqual(cells[-1], c.stop)
             self.assertEqual(len(cells), c.n_cells)
             self.assertFalse(set(cells) & set(balls))

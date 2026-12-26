@@ -82,10 +82,11 @@ def drive_segments(
         t0 = time.monotonic()
         while True:
             raw = link.ser.readline()
+            # #T が届き続けている間も打ち切れるよう、受信の有無にかかわらず確かめる。
+            if time.monotonic() - t0 > timeout_s:
+                print(f"[WARN] {timeout_s:.0f}s timeout、未完了で終了")
+                break
             if not raw:
-                if time.monotonic() - t0 > timeout_s:
-                    print(f"[WARN] {timeout_s:.0f}s timeout、未完了で終了")
-                    break
                 continue
             line = raw.decode("ascii", errors="replace").strip()
             t = time.monotonic() - t0

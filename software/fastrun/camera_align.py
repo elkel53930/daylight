@@ -231,6 +231,14 @@ class OnboardCamera:
             stable = stable + 1 if prev and abs(cur - prev) <= 0.02 * prev else 0
             prev = cur
 
+    @property
+    def arm(self):
+        """カメラを載せたアームのサーボ(move_servo=False のときは None)。
+
+        アームを動かすとカメラの向きも変わる。壁の測定前には必ず0度へ戻すこと。
+        """
+        return self._servo
+
     def capture(self, *, fresh: bool = False) -> np.ndarray:
         """1枚撮影して RGB(H,W,3) を返す。
 

@@ -1,0 +1,10 @@
+[
+["ESW", "SW", "NS", "NS", "NS", "ES", "SW", "S", "NES", "SW", "NS", "S", "NS", "NS", "NES", "ESW"],
+["EW", "NW", "S", "NS", "ES", "EW", "EW", "NW", "NS", "NE", "NSW", "", "NS", "NS", "NS", "NE"],
+["W", "S", "", "NS", "E", "EW", "EW", "SW", "S", "NS", "NS", "E", "NSW", "NS", "ES", "ESW"],
+["EW", "EW", "EW", "ESW", "EW", "EW", "EW", "EW", "W", "NS", "NS", "E", "SW", "S", "N", "NE"],
+["EW", "NEW", "EW", "EW", "NEW", "EW", "EW", "NEW", "EW", "NSW", "NS", "N", "NE", "NW", "NS", "NES"],
+["EW", "NSW", "N", "N", "ES", "EW", "EW", "SW", "E", "SW", "S", "S", "NS", "S", "NS", "ES"],
+["EW", "SW", "NS", "S", "NE", "NW", "E", "EW", "W", "E", "EW", "NEW", "ESW", "NEW", "SW", "E"],
+["NEW", "NW", "NS", "N", "NES", "NSW", "NE", "NW", "NE", "NW", "N", "NS", "N", "NS", "NE", "NEW"]
+]

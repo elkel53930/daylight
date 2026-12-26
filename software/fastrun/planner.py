@@ -60,6 +60,8 @@ class PlannerConfig:
     straight_accel_mmps2: float = 1000.0  # 直進の加減速度(mob params.path_accel と一致)
     turn_time_penalty_s: float = 0.35     # 経路探索用: 90°ターン1回の時間ペナルティ
     uturn_time_penalty_s: float = 0.9     # 経路探索用: 180°Uターンの時間ペナルティ
+    # 停止状態からの走り出しを直進に限る(先頭がカーブの経路は実機で走れない)。
+    straight_start: bool = False
 
 
 # ----- 経路探索 -----
@@ -154,6 +156,8 @@ def find_path(
             goal_state = (x, y, h)
             break
         for nd in Direction:
+            if cfg.straight_start and (x, y, h) == start_state and nd != h:
+                continue
             if not wm.can_move(x, y, nd):
                 continue
             dx, dy = nd.delta

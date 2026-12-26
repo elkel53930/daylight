@@ -21,6 +21,8 @@ class MobLink:
         self.ser = serial.Serial(port=port, baudrate=baud, timeout=0.2)
         time.sleep(0.2)
         self.ser.reset_input_buffer()
+        # list を入れておくと、待っている間に届いた #P(前後移動の速度)を記録する。
+        self.trace: Optional[list] = None
 
     def close(self) -> None:
         self.ser.close()
@@ -40,7 +42,10 @@ class MobLink:
         while time.monotonic() < deadline:
             raw = self.ser.readline()
             if raw:
-                return raw.decode("ascii", errors="replace").strip()
+                line = raw.decode("ascii", errors="replace").strip()
+                if self.trace is not None and line.startswith("#P,"):
+                    self.trace.append(line)
+                return line
         return None
 
     def wait_for(self, prefix: str, timeout_s: float) -> Optional[str]:
