@@ -1,6 +1,7 @@
 #ifndef PATH_CONTROLLER_H
 #define PATH_CONTROLLER_H
 
+#include "wall_edge.h"
 #include "wall_fusion.h"
 #include <Arduino.h>
 #include <stddef.h>
@@ -104,6 +105,15 @@ public:
     int get_wall_mode() const { return wall_fusion_.mode(); }
     float get_odo_lat_mm() const { return odo_lat_mm_; }
 
+    // 壁切れ補正を行ったら一度だけ true。side は +1=左/-1=右、shift は進行方向の補正量[mm]。
+    bool take_edge_shift(int& side, float& shift_mm) {
+        if (edge_side_ == 0) return false;
+        side = edge_side_;
+        shift_mm = edge_shift_mm_;
+        edge_side_ = 0;
+        return true;
+    }
+
 private:
     Motor& motor_;
     Sensors& sensors_;
@@ -154,6 +164,20 @@ private:
     void advance_slalom(const Segment& seg, float dt_s);
     void update_odometry();
     void fuse_side_walls(float dt_s);
+
+    void correct_by_wall_edge();
+    void shift_along(float shift_mm);
+
+    // 最後に走った(走行中の)直進区間。カーブに入った直後の壁切れで巻き戻すのに使う
+    struct StraightRef {
+        bool valid = false;
+        size_t index = 0;
+        float x = 0.0f, y = 0.0f, heading = 0.0f;
+    } straight_;
+    WallEdge wall_edge_;
+    float edge_prev_dist_mm_ = 0.0f;
+    int edge_side_ = 0;
+    float edge_shift_mm_ = 0.0f;
 
     WallFusion wall_fusion_;
     float odo_lat_mm_ = 0.0f;  // 直進区間の中心線に対する推定横位置(左が正)

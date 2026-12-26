@@ -51,6 +51,10 @@ void PathController::start(const Segment* segments, size_t count) {
     collision_detected_ = false;
     collide_ticks_ = 0;
     wall_fusion_.reset();
+    wall_edge_.reset();
+    straight_.valid = false;
+    edge_side_ = 0;
+    edge_prev_dist_mm_ = prev_sensors_dist_mm_;
 
     if (seg_count_ > 0) {
         begin_segment(0);
@@ -76,6 +80,11 @@ void PathController::begin_segment(size_t index) {
     if (seg.type == SegmentType::STRAIGHT) {
         target_speed_mmps_ = seg.v_start_mmps;
         omega_ff_radps_ = 0.0f;
+        straight_.valid = true;
+        straight_.index = index;
+        straight_.x = seg_start_x_mm_;
+        straight_.y = seg_start_y_mm_;
+        straight_.heading = seg_start_heading_rad_;
     } else {
         target_speed_mmps_ = seg.v_mmps;
         omega_ff_radps_ = seg.dir * seg.v_mmps / seg.radius_mm;
@@ -226,6 +235,63 @@ void PathController::fuse_side_walls(float dt_s) {
     robot_y_mm_ += ny * step;
 }
 
+// 進行方向の推定位置を shift_mm 動かす。仮想ターゲットも経路に沿って同じだけ動かすので、
+// 機体との間隔は変わらず、経路(次に曲がる場所)は迷路に対して固定されたまま残る。
+void PathController::shift_along(float shift_mm) {
+    const float hx = cosf(straight_.heading), hy = sinf(straight_.heading);
+    robot_x_mm_ += shift_mm * hx;
+    robot_y_mm_ += shift_mm * hy;
+
+    const Segment& seg = segments_[seg_index_];
+    if (seg_index_ == straight_.index) {
+        // 終端を超えたぶんは次の advance_straight() が終端へ丸め、次の区間へ進む
+        seg_progress_ += shift_mm;
+        target_x_mm_ += shift_mm * hx;
+        target_y_mm_ += shift_mm * hy;
+        return;
+    }
+    // カーブに入った直後: 進み過ぎていたなら直進区間へ巻き戻す
+    const float arc_mm = seg_progress_ * seg.radius_mm + shift_mm;
+    if (arc_mm >= 0.0f) {
+        seg_progress_ = arc_mm / seg.radius_mm;  // 目標位置は次の advance_slalom() で更新
+        return;
+    }
+    seg_index_ = straight_.index;
+    seg_start_x_mm_ = straight_.x;
+    seg_start_y_mm_ = straight_.y;
+    seg_start_heading_rad_ = straight_.heading;
+    seg_progress_ = segments_[seg_index_].distance_mm + arc_mm;
+    target_x_mm_ = seg_start_x_mm_ + seg_progress_ * hx;
+    target_y_mm_ = seg_start_y_mm_ + seg_progress_ * hy;
+    target_heading_rad_ = seg_start_heading_rad_;
+    omega_ff_radps_ = 0.0f;
+}
+
+void PathController::correct_by_wall_edge() {
+    const float dist = sensors_.get_distance();
+    const float moved = dist - edge_prev_dist_mm_;
+    edge_prev_dist_mm_ = dist;
+    if (params.we_lead_mm <= 0.0f || !straight_.valid) return;
+
+    // 直進中か、直進に続くカーブに入った直後だけ(向きの条件は WallEdge が見る)。
+    const bool usable = seg_index_ < seg_count_ &&
+        (seg_index_ == straight_.index || seg_index_ == straight_.index + 1) &&
+        fabsf(sinf(2.0f * straight_.heading)) < 0.05f;
+    const float hx = cosf(straight_.heading), hy = sinf(straight_.heading);
+    const float along = robot_x_mm_ * hx + robot_y_mm_ * hy;
+    const float lat = -hy * (robot_x_mm_ - straight_.x) + hx * (robot_y_mm_ - straight_.y);
+    // 原点はスタートのマス中心なので、境界は中心から半マスの位置にある
+    const float shift = wall_edge_.update(
+        static_cast<float>(sensors_.get_ls()), static_cast<float>(sensors_.get_rs()),
+        static_cast<float>(sensors_.get_lf()),
+        normalize_angle(robot_theta_rad_ - straight_.heading), lat, along,
+        0.5f * WallEdge::CELL_MM, moved, usable, params.we_lead_mm);
+    if (wall_edge_.side() == 0) return;
+    shift_along(shift);
+    edge_side_ = wall_edge_.side();
+    edge_shift_mm_ = shift;
+}
+
 void PathController::update(float dt_s) {
     // 衝突検出後(aborted_)はモーター出力を一切行わない(stop()で停止済みだが、
     // motion_state が PATH_FOLLOW のままの間は update() が呼ばれ続けるため、
@@ -239,6 +305,7 @@ void PathController::update(float dt_s) {
     advance_target(dt_s);
     update_odometry();
     fuse_side_walls(dt_s);
+    correct_by_wall_edge();
 
     // 追従(pure pursuit): 仮想ターゲットへのベアリング角と、その方向への
     // 角度誤差(旋回側)、距離誤差(前進側、path_follow_mmを保つ)を計算。

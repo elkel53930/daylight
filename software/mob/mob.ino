@@ -21,7 +21,7 @@
 
 // ファームウェアバージョン(VERコマンドで応答)。ロジックに意味のある変更を
 // したら必ず上げること(書き込み確認・動作切り分けに使う)。
-#define FW_VERSION "0.5.5"
+#define FW_VERSION "0.5.6"
 
 // Target wheel speed [m/s] (updated from MOT command via cmd_queue)
 static float target_vr_mps = 0.0f;
@@ -386,6 +386,17 @@ void updatePathFollow(float dt_s) {
             snprintf(wm, sizeof(wm), "#WEDGE,R,1,%.1f\n", dist);
             enqueue_msg_line(wm);
         }
+    }
+
+    // 壁切れ補正を行ったら #WCOR,<seg>,<L|R>,<進行方向の補正量mm> を通知する
+    int edge_side;
+    float edge_shift;
+    if (path_controller.take_edge_shift(edge_side, edge_shift)) {
+        char em[40];
+        snprintf(em, sizeof(em), "#WCOR,%u,%c,%.1f\n",
+                 static_cast<unsigned>(path_controller.get_seg_index()),
+                 edge_side > 0 ? 'L' : 'R', edge_shift);
+        enqueue_msg_line(em);
     }
 
     static int dbg_count = 0;

@@ -114,6 +114,8 @@ const Params kDefaultParams = {
     .wf_ls_rad = 530.0f,
     .wf_rs_rad = 515.0f,
     .wf_disagree = 15.0f,
+    // 2026-12-26 (0,7)中心から540mm走った最初の壁の端で実測
+    .we_lead_mm = 51.0f,
     // 550mm/s・R90 の5カーブ後にカメラで測った位置ずれ(北25mm超・西14mm)から
     .odo_sl_scale = 1.0f,
 
@@ -189,6 +191,7 @@ const ParamDef PARAM_TABLE[] = {
     {"wf_ls_rad", offsetof(Params, wf_ls_rad)},
     {"wf_rs_rad", offsetof(Params, wf_rs_rad)},
     {"wf_disagree", offsetof(Params, wf_disagree)},
+    {"we_lead_mm", offsetof(Params, we_lead_mm)},
     {"odo_sl_scale", offsetof(Params, odo_sl_scale)},
     {"path_collide_dist_mm", offsetof(Params, path_collide_dist_mm)},
     {"path_collide_ang_rad", offsetof(Params, path_collide_ang_rad)},

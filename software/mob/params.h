@@ -121,6 +121,7 @@ struct Params {
     float wf_disagree;  // 左右の推定の食い違いの許容 [mm]
     // スラローム中の実移動距離 / エンコーダ距離(2026-12-26)。旋回中はタイヤが
     // こすれて、エンコーダの距離が実際より長く出る。1.0 で補正なし。
+    float we_lead_mm;      // 壁切れ補正: 壁の端の何mm手前で横センサが壁を見失うか(0以下で無効)
     float odo_sl_scale;
 
     // 衝突検出(2026-08-09追加)。PATH_FOLLOW中、位置誤差(dist_to_target_mm)か
