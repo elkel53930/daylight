@@ -25,9 +25,9 @@ from typing import Iterable, List, NamedTuple, Optional, Tuple
 
 import eiffel_client
 from geometry import Direction
-from mission import (MissionError, _parse_cell, fetch_map, load_config,
+from mission import (MissionError, _parse_cell, best_launch, fetch_map, load_config,
                      run_mission)
-from planner import PlannerConfig, find_path
+from planner import PlannerConfig
 
 Ball = Tuple[int, int]
 
@@ -97,7 +97,7 @@ def select_ball(
 
     停止マス = ボールと上下左右で接し、間に壁がなく、別のボールもないマスのうち、
     経路セル数が最小のもの。経路はどのボールのマスも通らない。
-    到達可能 = find_path 成功 かつ(設定で要求すれば)経路上が全 valid。
+    到達可能 = 経路探索に成功 かつ(設定で要求すれば)経路上が全 valid。
     select: "nearest"(経路セル数が最小)/ "most-yellow"(yellow_frac 最大)。
     戻り値: (選択候補 or None, 到達可能候補(近い順、ボール1個につき1件))。
     """
@@ -118,7 +118,7 @@ def select_ball(
             if stop in targets:
                 continue
             try:
-                path = find_path(blocked, start, start_dir, stop, pcfg)
+                _, path = best_launch(blocked, start, start_dir, stop, pcfg)
             except ValueError:
                 continue  # 到達不能(敵陣/壁分離/ボールで塞がれている)
             if require_valid and not snap.region_valid(

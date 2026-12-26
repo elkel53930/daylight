@@ -149,12 +149,7 @@ def center_axis(link, cam, face: Direction, *,
     target_deg = direction_to_gyro_deg(face)
     t_start = time.perf_counter()
     recenter.turn_to(link, target_deg)          # ジャイロで概ね壁へ向く
-    t_sleep = time.perf_counter()
-    time.sleep(0.2)
-    print(
-        f"center_axis perf: face={face.name} turn_to_total={time.perf_counter()-t_start:.3f}s "
-        f"post_turn_sleep={time.perf_counter()-t_sleep:.3f}s"
-    )
+    print(f"center_axis perf: face={face.name} turn_to_total={time.perf_counter()-t_start:.3f}s")
 
     # --- 測定1: 距離認識モデルで (距離,ヨー) → ヨーを一発旋回 → SANG で絶対方位確定 ---
     t_m1 = time.perf_counter()
@@ -182,21 +177,11 @@ def center_axis(link, cam, face: Direction, *,
         f"center_axis perf: face={face.name} measure1_total={time.perf_counter()-t_m1:.3f}s "
         f"yaw_gate={YAW_GATE_DEG:.1f}deg yaw={m1.yaw_deg:+.2f}deg"
     )
-    if abs(m1.yaw_deg) > yaw_deadband_deg:
-        turn_rad = math.radians(-m1.yaw_deg)
-        planned_wait = 1.0
-        t_jog = time.perf_counter()
-        link.send(f"TURN,{turn_rad:.5f}")
-        t_turn_sleep = time.perf_counter()
-        time.sleep(planned_wait)
-        print(
-            f"center_axis perf: TURN yaw={m1.yaw_deg:+.2f}deg rad={turn_rad:+.5f} "
-            f"planned_wait={planned_wait:.3f}s actual_wait={time.perf_counter()-t_turn_sleep:.3f}s "
-            f"total={time.perf_counter()-t_jog:.3f}s"
-        )
+    turned = abs(m1.yaw_deg) > yaw_deadband_deg
+    if turned:
+        recenter._hold_turn(link, math.radians(-m1.yaw_deg), settle_s=1.0)
     link.stop()
-    t_stop_sleep = time.perf_counter()
-    time.sleep(0.15)
+    time.sleep(0.05)
     t_sang = time.perf_counter()
     link.send(f"SANG,{math.radians(target_deg):.5f}")
     sang_done = link.wait_for("DONE", timeout_s=1.0) is not None
@@ -204,16 +189,11 @@ def center_axis(link, cam, face: Direction, *,
         f"center_axis step1: face={face.name} SANG heading={target_deg:+.1f} deg "
         f"wait={time.perf_counter()-t_sang:.3f}s done={sang_done}"
     )
-    t_post_sang_sleep = time.perf_counter()
-    time.sleep(0.1)
-    print(
-        f"center_axis perf: face={face.name} post_stop_sleep={time.perf_counter()-t_stop_sleep:.3f}s "
-        f"post_sang_sleep={time.perf_counter()-t_post_sang_sleep:.3f}s"
-    )
 
     # --- 測定2: 正対後に距離を測り一発移動(正対後なので row-yaw結合がなく距離が正確) ---
     t_m2 = time.perf_counter()
-    m2 = measure_in_range("measure2")
+    # 旋回しなかったときは測定1と同じ姿勢なので、測り直さず使う。
+    m2 = measure_in_range("measure2") if turned else m1
     if m2 is None or not m2.ok:
         t_elapsed = time.perf_counter() - t_m2
         print(f"center_axis perf: measure2={t_elapsed:.3f}s")

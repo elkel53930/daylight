@@ -183,18 +183,30 @@ class OnboardCamera:
 
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "arm"))
         self._servo = None
-        if move_servo:
-            from futaba_servo import FutabaServo
+        self._cam = None
+        try:
+            # カメラを先に起動し、サーボが動いている間に露出を安定させる。
+            self._open_camera(width, height)
+            if move_servo:
+                self._home_servo()
+            self._wait_exposure()
+        except BaseException:
+            self.close()  # 開いたまま失敗すると次の起動が busy になる
+            raise
 
-            self._servo = FutabaServo()
-            self._servo.set_torque(True)
-            # 再現性向上のワンクッション: 一度20度へ動かしてから0度へ戻す
-            # (ユーザー指摘のFutabaサーボのクセ。0度未満にはしない)。
-            self._servo.set_angle(20.0, move_time_ms=400)
-            time.sleep(0.5)
-            self._servo.set_angle(0.0, move_time_ms=500)
-            time.sleep(0.8)
+    def _home_servo(self) -> None:
+        from futaba_servo import FutabaServo
 
+        self._servo = FutabaServo()
+        self._servo.set_torque(True)
+        # 再現性向上のワンクッション: 一度20度へ動かしてから0度へ戻す
+        # (ユーザー指摘のFutabaサーボのクセ。0度未満にはしない)。
+        self._servo.set_angle(20.0, move_time_ms=400)
+        time.sleep(0.5)
+        self._servo.set_angle(0.0, move_time_ms=500)
+        time.sleep(0.8)
+
+    def _open_camera(self, width: int, height: int) -> None:
         from picamera2 import Picamera2
 
         self._cam = Picamera2()
@@ -208,18 +220,41 @@ class OnboardCamera:
         )
         self._cam.configure(cfg)
         self._cam.start()
-        time.sleep(1.0)  # 露出安定待ち
 
-    def capture(self) -> np.ndarray:
-        """1枚撮影して RGB(H,W,3) を返す。"""
-        array = self._cam.capture_array("main")
+    def _wait_exposure(self, timeout_s: float = 1.0) -> None:
+        """露出(露光時間×ゲイン)が3枚続けて2%以内に落ち着くまで待つ(上限つき)。"""
+        deadline = time.monotonic() + timeout_s
+        prev, stable = None, 0
+        while stable < 2 and time.monotonic() < deadline:
+            md = self._cam.capture_metadata()
+            cur = md["ExposureTime"] * md["AnalogueGain"]
+            stable = stable + 1 if prev and abs(cur - prev) <= 0.02 * prev else 0
+            prev = cur
+
+    def capture(self, *, fresh: bool = False) -> np.ndarray:
+        """1枚撮影して RGB(H,W,3) を返す。
+
+        fresh=True は呼び出した後に露光を始めた画像だけを返す。機体が止まった直後に
+        使い、動いている間に露光された画像が混ざるのを防ぐ。
+        """
+        if fresh:
+            request = self._cam.capture_request(flush=True)
+            try:
+                array = request.make_array("main")
+            finally:
+                request.release()
+        else:
+            array = self._cam.capture_array("main")
         return array[:, :, ::-1]  # RGB888 の capture_array は numpy 上 BGR 並び
 
     def close(self) -> None:
-        try:
-            self._cam.stop()
-        except Exception:
-            pass
+        # stop() だけではカメラを確保したままになり、同じプロセスで開き直せない。
+        if self._cam is not None:
+            for release in (self._cam.stop, self._cam.close):
+                try:
+                    release()
+                except Exception:
+                    pass
         if self._servo is not None:
             self._servo.close()
 

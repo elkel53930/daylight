@@ -203,10 +203,9 @@ def measure_wall(cam: OnboardCamera, *, crop_frac: float = 0.3, n: int = 4,
     cap_total = 0.0
     detect_total = 0.0
     estimate_total = 0.0
-    sleep_total = 0.0
     for i in range(n):
         t_cap = time_module.perf_counter()
-        img = cam.capture()
+        img = cam.capture(fresh=(i == 0))  # 最初の1枚で動作中の露光を捨てる
         dt_cap = time_module.perf_counter() - t_cap
         cap_total += dt_cap
 
@@ -230,13 +229,9 @@ def measure_wall(cam: OnboardCamera, *, crop_frac: float = 0.3, n: int = 4,
             estimate_total += dt_est
             dists.append(d); yaws.append(y); ress.append(e.residual_std)
             rows.append(row_calib)
-        t_sleep = time_module.perf_counter()
-        time_module.sleep(0.04)
-        dt_sleep = time_module.perf_counter() - t_sleep
-        sleep_total += dt_sleep
         print(
             f"measure_wall frame[{i+1}/{n}] cap={dt_cap*1000:.1f}ms detect={dt_detect*1000:.1f}ms "
-            f"est={dt_est*1000:.1f}ms sleep={dt_sleep*1000:.1f}ms "
+            f"est={dt_est*1000:.1f}ms "
             f"accepted={e is not None and e.residual_std < res_max}"
         )
     elapsed_total = time_module.perf_counter() - t_total
@@ -244,7 +239,7 @@ def measure_wall(cam: OnboardCamera, *, crop_frac: float = 0.3, n: int = 4,
         print(
             f"measure_wall perf: {n}frames total={elapsed_total:.3f}s "
             f"cap={cap_total:.3f}s detect={detect_total:.3f}s est={estimate_total:.3f}s "
-            f"sleep={sleep_total:.3f}s clean=0/{n}"
+            f"clean=0/{n}"
         )
         return None
     dist = float(np.median(dists)); yaw = float(np.median(yaws))
@@ -253,7 +248,7 @@ def measure_wall(cam: OnboardCamera, *, crop_frac: float = 0.3, n: int = 4,
     ok = camera_model.is_row_in_range(row_med) and len(dists) >= (n + 1) // 2
     print(
         f"measure_wall perf: {n}frames total={elapsed_total:.3f}s cap={cap_total:.3f}s "
-        f"detect={detect_total:.3f}s est={estimate_total:.3f}s sleep={sleep_total:.3f}s "
+        f"detect={detect_total:.3f}s est={estimate_total:.3f}s "
         f"clean={len(dists)}/{n} dist={dist:.0f}mm yaw={yaw:+.1f}deg ok={ok}"
     )
     return WallMeasure(dist_mm=dist, yaw_deg=yaw,
@@ -438,19 +433,59 @@ def reset_net_rotation() -> None:
     _net_phys_deg = 0.0
 
 
+# mob の旋回プロファイル(pivot_accel / pivot_max_radps)。待ち始めの目安にだけ使う。
+_TURN_ACCEL = 20.0
+_TURN_MAX_RADPS = 6.24
+_STILL_RATE_RADPS = math.radians(3.0)
+_STILL_TIME_S = 0.08
+
+
+def turn_profile_s(delta_rad: float) -> float:
+    """TURN の目標角が delta_rad に届くまでの時間[s](台形プロファイル、純関数)。"""
+    a = abs(delta_rad)
+    if a < _TURN_MAX_RADPS ** 2 / _TURN_ACCEL:
+        return 2.0 * math.sqrt(a / _TURN_ACCEL)
+    return a / _TURN_MAX_RADPS + _TURN_MAX_RADPS / _TURN_ACCEL
+
+
+def _wait_turn_settled(link, delta_rad: float, max_s: float) -> bool:
+    """旋回が終わり、角速度が小さいまま続くまで待つ。max_s で打ち切る。
+
+    TURN は完了を通知しない。JOGTURN の DONE は90°旋回後に残る約2°の誤差で
+    返らないことがある(2026-12-26 実測)ので、ジャイロで停止を確かめる。
+    """
+    start = time.perf_counter()
+    time.sleep(min(turn_profile_s(delta_rad), max_s))
+    still_since = None
+    while time.perf_counter() - start < max_s:
+        s = link.read_sen(timeout_s=0.1)
+        now = time.perf_counter()
+        if s is None or abs(s["gyro_z"]) > _STILL_RATE_RADPS:
+            still_since = None
+        elif still_since is None:
+            still_since = now
+        elif now - still_since >= _STILL_TIME_S:
+            return True
+        time.sleep(0.01)
+    return False
+
+
 def _hold_turn(link, delta_rad: float, *, settle_s: float = 0.8) -> None:
-    """相対 delta_rad だけ TURN。stop() は呼ばず保持継続(drift防止)。"""
+    """相対 delta_rad だけ TURN し、止まるまで待つ。stop() は呼ばず保持継続(drift防止)。
+
+    settle_s は停止を確認できないときの待ち時間の上限を決める。
+    """
     global _net_phys_deg
     if abs(delta_rad) < 1e-4:
         return
-    planned_wait = settle_s + abs(delta_rad) / 2.5
+    max_wait = settle_s + abs(delta_rad) / 2.5
     t_turn = time.perf_counter()
     link.send(f"TURN,{delta_rad:.5f}")
-    time.sleep(planned_wait)
+    settled = _wait_turn_settled(link, delta_rad, max_wait)
     _net_phys_deg += math.degrees(delta_rad)
     print(
         f"hold_turn perf: delta={math.degrees(delta_rad):+.2f}deg "
-        f"planned_wait={planned_wait:.3f}s actual={time.perf_counter()-t_turn:.3f}s "
+        f"max_wait={max_wait:.3f}s settled={settled} actual={time.perf_counter()-t_turn:.3f}s "
         f"net_phys={_net_phys_deg:+.2f}deg"
     )
 
@@ -501,11 +536,9 @@ def turn_to(link, target_deg: float, *, tol: float = 1.0, tries: int = 4) -> Opt
             f"err={err:+.2f} alt={alt:+.2f} chosen={delta:+.2f}"
         )
         _hold_turn(link, math.radians(delta), settle_s=0.6)
-        t_sleep = time.perf_counter()
-        time.sleep(0.15)
         print(
             f"turn_to perf: target={target_deg:+.2f} try={i+1}/{tries} "
-            f"post_turn_sleep={time.perf_counter()-t_sleep:.3f}s try_total={time.perf_counter()-t_try:.3f}s"
+            f"try_total={time.perf_counter()-t_try:.3f}s"
         )
     last = _read_ang_deg(link)
     print(

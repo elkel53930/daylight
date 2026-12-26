@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import math
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Iterable, List, Optional, Tuple
@@ -35,7 +36,7 @@ sys.path.insert(0, str(_HERE.parent / "mob"))
 import eiffel_client  # noqa: E402
 from drive_runner import (COLLIDE_ANG_RAD, COLLIDE_CONSECUTIVE, COLLIDE_DIST_MM,  # noqa: E402
                           drive_segments)
-from geometry import Direction  # noqa: E402
+from geometry import Direction, turn_between  # noqa: E402
 from liner_center import recenter_cell  # noqa: E402
 from liner_pose import LinerPose, direction_to_gyro_deg  # noqa: E402
 from planner import PlannerConfig, find_path, plan  # noqa: E402
@@ -117,6 +118,31 @@ def fetch_map(cfg: dict) -> eiffel_client.EiffelSnapshot:
 
 # ----- 計画 -----
 
+def best_launch(wm, start: Tuple[int, int], start_dir: Direction,
+                goal: Tuple[int, int], pcfg: PlannerConfig):
+    """出発前にその場で向く方位と、そこからの経路 (方位, 状態列) を返す(純関数)。
+
+    走り出しは停止状態からの直進に限る(カーブからは始められない)ので、最初の1マスへ
+    まっすぐ出られる向きだけを候補にする。経路マス数が最小のものを選び、同数なら
+    今の向きからの旋回が小さいものにする。該当が無ければ今の向きのまま。
+    経路が無ければ ValueError。
+    """
+    if start == goal:
+        return start_dir, [(start[0], start[1], start_dir)]
+    best = None
+    for d in (Direction.N, Direction.E, Direction.S, Direction.W):
+        path = find_path(wm, start, d, goal, pcfg)
+        if path[1][2] != d:
+            continue
+        key = (len(path), abs(turn_between(start_dir, d)))
+        if best is None or key < best[0]:
+            best = (key, d, path)
+    if best is None:
+        # どの向きでも斜めに出る経路が最短(開けた場所)。旋回せず従来どおり計画する。
+        return start_dir, find_path(wm, start, start_dir, goal, pcfg)
+    return best[1], best[2]
+
+
 def plan_route(snap: eiffel_client.EiffelSnapshot, start: Tuple[int, int],
                start_dir: Direction, goal: Tuple[int, int], cfg: dict,
                avoid: Iterable[Tuple[int, int]] = ()):
@@ -192,23 +218,25 @@ def describe(segs, cells) -> None:
 
 # ----- 走り出す前の recenter(必須) -----
 
-def recenter_before_drive(link, cam, wm, pose: LinerPose) -> dict:
+def recenter_before_drive(link, cam, wm, pose: LinerPose,
+                          launch_dir: Optional[Direction] = None) -> dict:
     """走り出す前にスタートセルを壁上面補正でマス中心・正対に確定する。
 
-    liner_center.recenter_cell でヨー+X+Y をマス中心へ戻し、最後に start_dir へ正対して
+    liner_center.recenter_cell でヨー+X+Y をマス中心へ戻し、最後に launch_dir(走り出す
+    向き。省略時は今の向き pose.heading)へ正対して
     SANG で絶対方位を貼り直す(以後の区間走行の絶対フレームを確定)。
     verify_loop.recenter_start と同方針だが、任意のセル・向き・WallMap に対応する。
     """
     deg = direction_to_gyro_deg(pose.heading)
     link.stop()
-    time.sleep(0.15)
+    time.sleep(0.05)
     link.send(f"SANG,{math.radians(deg):.5f}")
     if link.wait_for("DONE", timeout_s=1.0) is None:
         raise MissionError("recenter: 初回 SANG timeout")
 
     result = recenter_cell(link, cam, wm, pose)
     link.stop()
-    time.sleep(0.15)
+    time.sleep(0.05)
     ok_x = result.get("x") is not None and result["x"].ok
     ok_y = result.get("y") is not None and result["y"].ok
     if not (ok_x or ok_y):
@@ -216,19 +244,33 @@ def recenter_before_drive(link, cam, wm, pose: LinerPose) -> dict:
     if not (ok_x and ok_y):
         print(f"[WARN] recenter 片軸のみ成功: x_ok={ok_x} y_ok={ok_y}(片軸は壁が無い可能性)")
 
-    # start_dir へ正対して絶対方位を確定(区間走行の基準フレーム)。
+    # 走り出す向きへ正対して絶対方位を確定(区間走行の基準フレーム)。
     import recenter as recenter_ops
-    recenter_ops.turn_to(link, deg)
+    final_dir = launch_dir if launch_dir is not None else pose.heading
+    deg = direction_to_gyro_deg(final_dir)
+    reached = recenter_ops.turn_to(link, deg)
+    # 向きが違うまま走ると壁に当たる。SANG で上書きすると誤りが隠れるので先に確かめる。
+    if reached is None or abs((reached - deg + 180.0) % 360.0 - 180.0) > 3.0:
+        link.stop()
+        raise MissionError(f"{final_dir.name}向きへの旋回に失敗(ang={reached})")
     link.stop()
-    time.sleep(0.15)
+    time.sleep(0.05)
     link.send(f"SANG,{math.radians(deg):.5f}")
     if link.wait_for("DONE", timeout_s=1.0) is None:
         raise MissionError("recenter: 正対 SANG timeout")
-    print(f"recenter 完了: {pose.cell} マス中心・{pose.heading.name}向き確定")
+    print(f"recenter 完了: {pose.cell} マス中心・{final_dir.name}向き確定"
+          f"(正味回転 {recenter_ops.net_rotation_deg():+.0f}deg)")
     return result
 
 
 # ----- ミッション本体 -----
+
+def _preload_camera() -> None:
+    try:
+        import picamera2  # noqa: F401
+    except Exception:
+        pass  # 失敗の理由は OnboardCamera を開くときに表に出る
+
 
 def run_mission(cfg: dict, start: Tuple[int, int], start_dir: Direction,
                 goal: Tuple[int, int], *, dry_run: bool, recenter_goal: bool,
@@ -240,9 +282,18 @@ def run_mission(cfg: dict, start: Tuple[int, int], start_dir: Direction,
         print(f"[WARN] マップサイズ {snap.cols}x{snap.rows} が設定 "
               f"{cfg['maze']['cols']}x{cfg['maze']['rows']} と不一致。Eiffel 側を採用します")
 
-    segs, cells, final_dir = plan_route(snap, start, start_dir, goal, cfg,
+    pcfg = PlannerConfig(straight_cruise_mmps=cfg["drive"]["straight_mmps"],
+                         slalom_mmps=cfg["drive"]["slalom_mmps"])
+    try:
+        launch_dir, _ = best_launch(snap.wm.with_blocked(avoid), start, start_dir,
+                                    goal, pcfg)
+    except (ValueError, IndexError):
+        launch_dir = start_dir  # 理由の説明は plan_route の MissionError に任せる
+    segs, cells, final_dir = plan_route(snap, start, launch_dir, goal, cfg,
                                          avoid=avoid)
     print(f"スタート {start} {start_dir.name} → ゴール {goal}(到達時 {final_dir.name}向き)")
+    if launch_dir != start_dir:
+        print(f"出発前にその場で {start_dir.name} → {launch_dir.name} へ旋回します")
     describe(segs, cells)
     drive_segs = compensate_lookahead(segs)
 
@@ -252,6 +303,9 @@ def run_mission(cfg: dict, start: Tuple[int, int], start_dir: Direction,
 
     from camera_align import OnboardCamera
     from mob_link import MobLink
+
+    # picamera2 の読み込みは約1秒かかる。接続・GCAL の間に裏で済ませておく。
+    threading.Thread(target=_preload_camera, daemon=True).start()
 
     with MobLink(cfg["drive"]["port"]) as link:
         sen = link.read_sen()
@@ -266,45 +320,46 @@ def run_mission(cfg: dict, start: Tuple[int, int], start_dir: Direction,
 
         # --- 走り出す前の recenter(必須) ---
         print(f"[recenter] スタット {start} {start_dir.name} を壁上面補正で確定 ...")
+        # カメラは開いたまま、出発前と到達後の補正で使い回す。
         with OnboardCamera() as cam:
             recenter_before_drive(link, cam, snap.wm,
-                                  LinerPose(start[0], start[1], start_dir))
+                                  LinerPose(start[0], start[1], start_dir),
+                                  launch_dir)
 
-        # --- 走行 ---
-        print("[drive] 走行開始 ...")
-        link.send("WALL,1")  # 直進中の横位置補正(mob の wall_fusion)
-        try:
-            result = drive_segments(
-                link, drive_segs,
-                tag=f"mission_{goal[0]}_{goal[1]}",
-                collide_dist_mm=cfg["drive"]["collide_dist_mm"],
-                collide_ang_rad=cfg["drive"]["collide_ang_rad"],
-                collide_consecutive=COLLIDE_CONSECUTIVE,
-            )
-        finally:
-            link.send("WALL,0")
-        if result.oscillating:
-            print("[WARN] hdg_err の符号反転が多い(発振の疑い)。ログを確認すること")
-        if result.collision is not None:
-            print("[FAIL] 壁衝突で中止。到達できませんでした(要 RECOVER:カメラ再ローカライズ)")
-            print(f"ログ: {result.log_path}")
-            return 2
-        if not result.reached:
-            print("[FAIL] タイムアウト等で未到達。ログ確認")
-            print(f"ログ: {result.log_path}")
-            return 2
-
-        print(f"[到達] ゴール {goal} 到達。ログ: {result.log_path}")
-
-        # --- 到達セルで壁上面補正(任意、L1) ---
-        if recenter_goal:
-            print(f"[recenter] 到達セル {goal} {final_dir.name} をマス中心へ補正 ...")
+            # --- 走行 ---
+            print("[drive] 走行開始 ...")
+            link.send("WALL,1")  # 直進中の横位置補正(mob の wall_fusion)
             try:
-                with OnboardCamera() as cam:
+                result = drive_segments(
+                    link, drive_segs,
+                    tag=f"mission_{goal[0]}_{goal[1]}",
+                    collide_dist_mm=cfg["drive"]["collide_dist_mm"],
+                    collide_ang_rad=cfg["drive"]["collide_ang_rad"],
+                    collide_consecutive=COLLIDE_CONSECUTIVE,
+                )
+            finally:
+                link.send("WALL,0")
+            if result.oscillating:
+                print("[WARN] hdg_err の符号反転が多い(発振の疑い)。ログを確認すること")
+            if result.collision is not None:
+                print("[FAIL] 壁衝突で中止。到達できませんでした(要 RECOVER:カメラ再ローカライズ)")
+                print(f"ログ: {result.log_path}")
+                return 2
+            if not result.reached:
+                print("[FAIL] タイムアウト等で未到達。ログ確認")
+                print(f"ログ: {result.log_path}")
+                return 2
+
+            print(f"[到達] ゴール {goal} 到達。ログ: {result.log_path}")
+
+            # --- 到達セルで壁上面補正(任意、L1) ---
+            if recenter_goal:
+                print(f"[recenter] 到達セル {goal} {final_dir.name} をマス中心へ補正 ...")
+                try:
                     recenter_before_drive(link, cam, snap.wm,
                                           LinerPose(goal[0], goal[1], final_dir))
-            except MissionError as e:
-                print(f"[WARN] 到達セルの recenter 失敗(壁が無い軸かも): {e}")
+                except MissionError as e:
+                    print(f"[WARN] 到達セルの recenter 失敗(壁が無い軸かも): {e}")
         print("ミッション完了。")
     return 0
 
