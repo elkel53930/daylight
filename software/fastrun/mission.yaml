@@ -21,7 +21,7 @@ map_sync:
 
 drive:
   port: /dev/ttyUSB0
-  straight_mmps: 700       # verify_cells 実測の確定値
-  slalom_mmps: 550
+  straight_mmps: 560       # 2026-12-26: 700/550 はカーブの滑りで壁に当たるため減速
+  slalom_mmps: 330         # 変えたら mob の odo_sl_scale も合わせる(330で1.0、550では0.88前後)
   collide_dist_mm: 150     # firmware(PSET path_collide_dist_mm)と必ず揃える
   collide_ang_rad: 0.7

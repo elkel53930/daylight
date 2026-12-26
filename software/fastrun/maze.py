@@ -11,7 +11,7 @@
 
 from __future__ import annotations
 
-from typing import Dict, Set, Tuple
+from typing import Dict, Iterable, Set, Tuple
 
 from geometry import Direction
 
@@ -38,6 +38,22 @@ class WallMap:
         nx, ny = x + dx, y + dy
         if self.in_bounds(nx, ny):
             self._walls.setdefault((nx, ny), set()).add(d.turned(4))
+
+    def with_blocked(self, cells: Iterable[Tuple[int, int]]) -> "WallMap":
+        """指定セルを四辺とも壁で囲んだコピーを返す(元のマップは変更しない)。
+
+        ボール等の障害物マスを経路計画で避けるための仮想の壁。can_move が角を挟む
+        4辺を見るため、障害物マスの角をかすめる斜め移動も禁止される。実在しない壁
+        なので、カメラ補正(recenter)には元のマップを使うこと。
+        """
+        wm = WallMap(self.width, self.height)
+        wm._walls = {c: set(ds) for c, ds in self._walls.items()}
+        for x, y in cells:
+            if not wm.in_bounds(x, y):
+                continue
+            for d in (Direction.N, Direction.E, Direction.S, Direction.W):
+                wm.add_wall(x, y, d)
+        return wm
 
     def has_wall(self, x: int, y: int, d: Direction) -> bool:
         """セル (x,y) の d 方向に壁があるか。コース外周は常に True。斜め不可。"""

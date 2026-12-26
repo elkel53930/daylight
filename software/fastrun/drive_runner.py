@@ -61,7 +61,7 @@ def drive_segments(
 ) -> DriveResult:
     """区間列を走らせ、完走 or 衝突まで #T/#COLLIDE を監視して結果を返す。
 
-    前提: 呼び出し側で GCAL・WALL,0・スタートの壁上面補正(向き確定)を済ませてあること。
+    前提: 呼び出し側で GCAL・スタートの壁上面補正(向き確定)を済ませてあること。
     この関数は動き出す直前に warn_before_move を鳴らし、send_pattern で走行を開始する。
     """
     log = Path(log_dir) / f"drive_{tag}_{time.strftime('%Y%m%d_%H%M%S')}.csv"

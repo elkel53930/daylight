@@ -26,7 +26,7 @@ import math
 import sys
 import time
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Iterable, List, Optional, Tuple
 
 _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
@@ -47,10 +47,14 @@ DEFAULTS = {
     "liner": {"start_cell": (0, 7), "start_dir": "S"},
     "map_sync": {"valid_policy": "conservative", "retries": 5, "backoff_s": 0.5,
                  "require_region_valid": True},
-    "drive": {"straight_mmps": 700.0, "slalom_mmps": 550.0,
+    "drive": {"straight_mmps": 560.0, "slalom_mmps": 330.0,
               "collide_dist_mm": COLLIDE_DIST_MM, "collide_ang_rad": COLLIDE_ANG_RAD,
               "port": "/dev/ttyUSB0"},
 }
+
+
+# mob の params.path_follow_mm(仮想ターゲットの先読み距離)と一致させること。
+PATH_FOLLOW_MM = 30.0
 
 
 class MissionError(Exception):
@@ -114,12 +118,14 @@ def fetch_map(cfg: dict) -> eiffel_client.EiffelSnapshot:
 # ----- 計画 -----
 
 def plan_route(snap: eiffel_client.EiffelSnapshot, start: Tuple[int, int],
-               start_dir: Direction, goal: Tuple[int, int], cfg: dict):
+               start_dir: Direction, goal: Tuple[int, int], cfg: dict,
+               avoid: Iterable[Tuple[int, int]] = ()):
     """経路探索 → 区間列。到達不能/範囲外/未検出経路は MissionError。
 
     戻り値: (segs, cells, final_dir)。cells は通過セル列、final_dir は到達時の向き。
+    avoid のセル(ボール等)は通らない経路にする。
     """
-    wm = snap.wm
+    wm = snap.wm.with_blocked(avoid)
     if not wm.in_bounds(*goal):
         raise MissionError(f"ゴール {goal} が迷路範囲外(0..{wm.width-1},0..{wm.height-1})")
     if not wm.in_bounds(*start):
@@ -144,6 +150,31 @@ def plan_route(snap: eiffel_client.EiffelSnapshot, start: Tuple[int, int],
 
     segs = plan(wm, start, start_dir, goal, pcfg)
     return segs, cells, final_dir
+
+
+def compensate_lookahead(segs, follow_mm: float = PATH_FOLLOW_MM) -> list:
+    """mob の仮想ターゲットの先読み分(path_follow_mm)を最初と最後の直進で補償する。
+
+    path_controller はターゲットを機体の follow_mm 前方に置いて走行を始め、区間列を
+    そこから適用する。補償しないと経路全体がスタートの向きへ follow_mm ずれ、曲がった
+    後は横ずれになって柱や壁に当たる。先頭の直進を follow_mm 短くしてずれを消し、最後の
+    直進を follow_mm 長くして機体(ターゲットの follow_mm 手前で止まる)をマス中心に
+    止める。verify_loop.SEGMENTS_GEOM と同じ補償。
+    """
+    from dataclasses import replace
+    from pattern import Straight
+    out = list(segs)
+    if not out:
+        return out
+    first, last = out[0], out[-1]
+    if not (isinstance(first, Straight) and first.distance_mm > follow_mm
+            and isinstance(last, Straight)):
+        raise MissionError(
+            "先読み補償ができない経路です(最初と最後に直進が必要)。"
+            "スタートの向きを確認してください")
+    out[0] = replace(first, distance_mm=first.distance_mm - follow_mm)
+    out[-1] = replace(out[-1], distance_mm=out[-1].distance_mm + follow_mm)
+    return out
 
 
 def describe(segs, cells) -> None:
@@ -201,16 +232,19 @@ def recenter_before_drive(link, cam, wm, pose: LinerPose) -> dict:
 
 def run_mission(cfg: dict, start: Tuple[int, int], start_dir: Direction,
                 goal: Tuple[int, int], *, dry_run: bool, recenter_goal: bool,
-                snap: Optional["eiffel_client.EiffelSnapshot"] = None) -> int:
+                snap: Optional["eiffel_client.EiffelSnapshot"] = None,
+                avoid: Iterable[Tuple[int, int]] = ()) -> int:
     if snap is None:
         snap = fetch_map(cfg)
     if (snap.cols, snap.rows) != (cfg["maze"]["cols"], cfg["maze"]["rows"]):
         print(f"[WARN] マップサイズ {snap.cols}x{snap.rows} が設定 "
               f"{cfg['maze']['cols']}x{cfg['maze']['rows']} と不一致。Eiffel 側を採用します")
 
-    segs, cells, final_dir = plan_route(snap, start, start_dir, goal, cfg)
+    segs, cells, final_dir = plan_route(snap, start, start_dir, goal, cfg,
+                                         avoid=avoid)
     print(f"スタート {start} {start_dir.name} → ゴール {goal}(到達時 {final_dir.name}向き)")
     describe(segs, cells)
+    drive_segs = compensate_lookahead(segs)
 
     if dry_run:
         print("(--dry-run: 走行しません。実走は機体をスタットへ手で置いてから)")
@@ -227,7 +261,7 @@ def run_mission(cfg: dict, start: Tuple[int, int], start_dir: Direction,
         print("GCAL(静止確認)...")
         if not link.gyro_calibrate():
             raise MissionError("GCAL timeout")
-        link.send("WALL,0")  # 横壁センサは使わない(カメラが絶対基準)
+        link.send("WALL,0")  # 補正(recenter)中は使わない(カメラが絶対基準)
         time.sleep(0.1)
 
         # --- 走り出す前の recenter(必須) ---
@@ -238,13 +272,17 @@ def run_mission(cfg: dict, start: Tuple[int, int], start_dir: Direction,
 
         # --- 走行 ---
         print("[drive] 走行開始 ...")
-        result = drive_segments(
-            link, segs,
-            tag=f"mission_{goal[0]}_{goal[1]}",
-            collide_dist_mm=cfg["drive"]["collide_dist_mm"],
-            collide_ang_rad=cfg["drive"]["collide_ang_rad"],
-            collide_consecutive=COLLIDE_CONSECUTIVE,
-        )
+        link.send("WALL,1")  # 直進中の横位置補正(mob の wall_fusion)
+        try:
+            result = drive_segments(
+                link, drive_segs,
+                tag=f"mission_{goal[0]}_{goal[1]}",
+                collide_dist_mm=cfg["drive"]["collide_dist_mm"],
+                collide_ang_rad=cfg["drive"]["collide_ang_rad"],
+                collide_consecutive=COLLIDE_CONSECUTIVE,
+            )
+        finally:
+            link.send("WALL,0")
         if result.oscillating:
             print("[WARN] hdg_err の符号反転が多い(発振の疑い)。ログを確認すること")
         if result.collision is not None:
