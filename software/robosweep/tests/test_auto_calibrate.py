@@ -1,6 +1,6 @@
-"""auto_calibrate.py のテスト(Eiffel・Claude API・画像はフェイク/合成)。
+"""auto_calibrate.py のテスト(Eiffel・OpenAI API・画像はフェイク/合成)。
 
-実機 Eiffel も外部 API も使わない。Claude 検出は HTTP POST をモックして
+実機 Eiffel も外部 API も使わない。OpenAI 検出は HTTP POST をモックして
 応答パースを確かめ、手動クリックはクリック座標の組み立てを確かめる。
 画像は Pillow で合成した小さな PNG を使う(cv2/numpy 不要)。
 """
@@ -50,28 +50,32 @@ class TestReferencePoints(unittest.TestCase):
         self.assertEqual(ac.grid_dims(ac.PRESETS["eiffel_2"]), (4, 4))
 
 
-class TestClaudeDetect(unittest.TestCase):
+class TestOpenAIDetect(unittest.TestCase):
     def fake_post(self, points):
         def post(url, headers, body):
-            self.assertEqual(url, ac.ANTHROPIC_URL)
-            self.assertIn("x-api-key", headers)
+            self.assertEqual(url, ac.OPENAI_URL)
+            self.assertIn("Authorization", headers)
+            self.assertTrue(headers["Authorization"].startswith("Bearer "))
             req = json.loads(body.decode("utf-8"))
             self.assertEqual(req["model"], "test-model")
-            # 画像が base64 で入っている
-            img_blk = req["messages"][0]["content"][0]
-            self.assertEqual(img_blk["source"]["media_type"], "image/png")
-            resp = {"content": [{"type": "text",
-                                 "text": "ここが座標です " + json.dumps({"points": points})}]}
+            # 画像が base64 data URI で入っている
+            img_blk = req["messages"][0]["content"][1]
+            self.assertEqual(img_blk["type"], "image_url")
+            self.assertTrue(
+                img_blk["image_url"]["url"].startswith("data:image/png;base64,")
+            )
+            resp = {"choices": [{"message": {"role": "assistant",
+                    "content": "ここが座標です " + json.dumps({"points": points})}}]}
             return 200, json.dumps(resp).encode("utf-8")
         return post
 
     def test_parses_points_from_text(self):
         ref = [(0, 2), (2, 0), (2, 2), (4, 4)]
         pts = [{"col": c, "row": r, "px": c * 10.0, "py": r * 10.0} for c, r in ref]
-        det = ac.claude_vision_detect(
+        det = ac.openai_vision_detect(
             b"\x89PNG-fake", ref, api_key="k", model="test-model",
             http_post=self.fake_post(pts))
-        self.assertEqual(det.method, "claude")
+        self.assertEqual(det.method, "openai")
         self.assertFalse(det.reliable)  # 人間確認必須
         self.assertEqual(len(det.points), 4)
         self.assertTrue(any("目視" in w for w in det.warnings))
@@ -79,16 +83,30 @@ class TestClaudeDetect(unittest.TestCase):
     def test_missing_points_warned(self):
         ref = [(0, 2), (2, 0), (2, 2), (4, 4)]
         pts = [{"col": 0, "row": 2, "px": 1.0, "py": 2.0}]  # 1点だけ返す
-        det = ac.claude_vision_detect(
+        det = ac.openai_vision_detect(
             b"png", ref, api_key="k", model="test-model", http_post=self.fake_post(pts))
         self.assertEqual(len(det.points), 1)
         self.assertTrue(any("返さなかった" in w for w in det.warnings))
+
+    def test_parses_points_from_content_block_list(self):
+        # content が {type:"text", text:...} ブロックの配列で返る場合
+        ref = [(0, 2), (2, 0), (2, 2), (4, 4)]
+        pts = [{"col": c, "row": r, "px": 1.0, "py": 2.0} for c, r in ref]
+
+        def post(url, headers, body):
+            resp = {"choices": [{"message": {"role": "assistant", "content": [
+                {"type": "text", "text": json.dumps({"points": pts})}]}}]}
+            return 200, json.dumps(resp).encode("utf-8")
+
+        det = ac.openai_vision_detect(
+            b"png", ref, api_key="k", model="test-model", http_post=post)
+        self.assertEqual(len(det.points), 4)
 
     def test_http_error_raises(self):
         def post(url, headers, body):
             return 401, b'{"error":"bad key"}'
         with self.assertRaises(RuntimeError):
-            ac.claude_vision_detect(b"png", [(0, 0), (1, 0), (0, 1), (1, 1)],
+            ac.openai_vision_detect(b"png", [(0, 0), (1, 0), (0, 1), (1, 1)],
                                     api_key="k", http_post=post)
 
 
@@ -193,32 +211,32 @@ class TestEiffelClientAndApp(unittest.TestCase):
             app.set_manual(ac.PRESETS["eiffel_1"],
                            [{"px": 0.0, "py": 0.0}] * len(ac.PRESETS["eiffel_1"]))
 
-    def test_app_claude_requires_image(self):
+    def test_app_openai_requires_image(self):
         app = ac.CalibApp(transport=self.eiffel, api_key="k")
         with self.assertRaises(RuntimeError):
-            app.detect_claude(ac.PRESETS["eiffel_1"])
+            app.detect_openai(ac.PRESETS["eiffel_1"])
 
-    def test_claude_method_requires_key(self):
+    def test_openai_method_requires_key(self):
         app = ac.CalibApp(transport=self.eiffel, api_key="")  # キー無し
         app.start_capture("http://x:5000")
-        self.assertFalse(app.claude_available)
+        self.assertFalse(app.openai_available)
         with self.assertRaises(RuntimeError):
-            app.detect_claude(ac.PRESETS["eiffel_1"])
+            app.detect_openai(ac.PRESETS["eiffel_1"])
 
-    def test_app_claude_method_uses_injected_post(self):
+    def test_app_openai_method_uses_injected_post(self):
         ref = ac.PRESETS["eiffel_2"]
 
         def post(url, headers, body):
             pts = [{"col": c, "row": r, "px": 1.0, "py": 2.0} for c, r in ref]
             return 200, json.dumps(
-                {"content": [{"type": "text", "text": json.dumps({"points": pts})}]}
+                {"choices": [{"message": {"content": json.dumps({"points": pts})}}]}
             ).encode("utf-8")
 
         app = ac.CalibApp(transport=self.eiffel, http_post=post,
                           api_key="k", model="m")
         app.start_capture("http://x:5000")
-        det = app.detect_claude(ref)
-        self.assertEqual(det["method"], "claude")
+        det = app.detect_openai(ref)
+        self.assertEqual(det["method"], "openai")
         self.assertFalse(det["reliable"])
         self.assertEqual(len(det["points"]), len(ref))
 
@@ -234,12 +252,12 @@ class TestEiffelClientAndApp(unittest.TestCase):
         self.assertIn("eiffel_1", html)
         self.assertIn("手動クリック", html)
         self.assertNotIn("__PRESETS__", html)  # プレースホルダは置換済み
-        self.assertNotIn("__CLAUDE__", html)
+        self.assertNotIn("__OPENAI__", html)
 
-    def test_index_html_claude_flag_false_without_key(self):
+    def test_index_html_openai_flag_false_without_key(self):
         app = ac.CalibApp(transport=self.eiffel, api_key="")
         html = ac._render_index(app).decode("utf-8")
-        self.assertIn("const CLAUDE = false;", html)
+        self.assertIn("const OPENAI = false;", html)
 
 
 if __name__ == "__main__":

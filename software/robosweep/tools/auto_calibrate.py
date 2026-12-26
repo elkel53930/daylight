@@ -3,22 +3,22 @@
 
 従来の手順は「POST /calibration/start で撮影 → ブラウザで基準点を順にクリック →
 POST /calibration/save でホモグラフィ保存・スキャン開始」だった。この基準点
-入力を Claude(vision)に自動で行わせるのがこのツール。
+入力を OpenAI(vision)に自動で行わせるのがこのツール。
 
-検出は Claude API(vision)方式。画像と基準点リストを Claude に渡し、各基準点の
-画素座標を推定させる。APIキーは環境変数 ANTHROPIC_API_KEY、モデルは環境変数
-ANTHROPIC_MODEL(既定 claude-opus-4-8)。
+検出は OpenAI API(vision)方式。画像と基準点リストを OpenAI に渡し、各基準点の
+画素座標を推定させる。APIキーは環境変数 OPENAI_API_KEY、モデルは環境変数
+OPENAI_MODEL(既定 gpt-4o、vision 対応モデル)。
 
-Claude の推定が外れたときは、ブラウザ UI で次のどちらかを人間が選べる:
+OpenAI の推定が外れたときは、ブラウザ UI で次のどちらかを人間が選べる:
 
   - 「手動クリック」: 既存 Eiffel UI と同様、基準点を表示順に画像上でクリックする。
-  - 「Claude で再試行」: もう一度 Claude に推定させる。
+  - 「OpenAI で再試行」: もう一度 OpenAI に推定させる。
 
 いずれの場合も、検出結果は画像上にマーカーを描いてブラウザに表示し、人間が確認
 して「保存」ボタンを押したときだけ /calibration/save を呼ぶ(自動保存はしない)。
 
-HTTP(Eiffel への start/image/save、Claude API)は差し替え可能にしてあり、
-pyserial も Flask も anthropic SDK も使わず標準ライブラリ(http.server/urllib)
+HTTP(Eiffel への start/image/save、OpenAI API)は差し替え可能にしてあり、
+pyserial も Flask も openai SDK も使わず標準ライブラリ(http.server/urllib)
 だけで動く(画像処理は Pillow のみ)。テストはこれらをモックして実機・外部
 API なしで全て走る。
 
@@ -48,8 +48,8 @@ PRESETS: Dict[str, List[Tuple[int, int]]] = {
     "eiffel_2": [(0, 2), (0, 4), (2, 0), (2, 2), (2, 4), (4, 0), (4, 2), (4, 4)],
 }
 
-DEFAULT_MODEL = "claude-opus-4-8"
-ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
+DEFAULT_MODEL = "gpt-4o"
+OPENAI_URL = "https://api.openai.com/v1/chat/completions"
 
 
 # ---- 検出結果 ----
@@ -59,7 +59,7 @@ ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
 class DetectionResult:
     """基準点ごとの画素座標と、検出の品質指標。"""
 
-    method: str                            # "claude" / "manual"
+    method: str                            # "openai" / "manual"
     points: List[dict]                     # [{col,row,px,py}, ...]
     reliable: bool
     warnings: List[str] = field(default_factory=list)
@@ -102,7 +102,7 @@ def grid_dims(reference_points: Sequence[Tuple[int, int]]) -> Tuple[int, int]:
     return cols, rows
 
 
-# ---- Claude API(vision) ----
+# ---- OpenAI API(vision) ----
 
 # HTTP POST の型: (url, headers, body) -> (status, resp_bytes)。差し替え可能。
 HttpPost = Callable[[str, Dict[str, str], bytes], Tuple[int, bytes]]
@@ -117,7 +117,7 @@ def urllib_post(url: str, headers: Dict[str, str], body: bytes) -> Tuple[int, by
         return e.code, e.read()
 
 
-def _build_claude_body(image_png: bytes, reference_points, model: str) -> bytes:
+def _build_openai_body(image_png: bytes, reference_points, model: str) -> bytes:
     b64 = base64.standard_b64encode(image_png).decode("ascii")
     want = ", ".join(f"[{c},{r}]" for c, r in reference_points)
     prompt = (
@@ -136,15 +136,11 @@ def _build_claude_body(image_png: bytes, reference_points, model: str) -> bytes:
             {
                 "role": "user",
                 "content": [
-                    {
-                        "type": "image",
-                        "source": {
-                            "type": "base64",
-                            "media_type": "image/png",
-                            "data": b64,
-                        },
-                    },
                     {"type": "text", "text": prompt},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:image/png;base64,{b64}"},
+                    },
                 ],
             }
         ],
@@ -161,7 +157,22 @@ def _extract_json_block(text: str) -> dict:
     return json.loads(text[start : end + 1])
 
 
-def claude_vision_detect(
+def _openai_text(data: dict) -> str:
+    """OpenAI chat completions 応答から本文テキストを取り出す。
+
+    content は文字列、または {type:"text", text:...} ブロックの配列であり得る。
+    """
+    msg = data["choices"][0]["message"]
+    content = msg.get("content", "")
+    if isinstance(content, list):
+        return "".join(
+            blk.get("text", "") for blk in content
+            if isinstance(blk, dict) and blk.get("type") in (None, "text")
+        )
+    return content or ""
+
+
+def openai_vision_detect(
     image_png: bytes,
     reference_points: Sequence[Tuple[int, int]],
     *,
@@ -169,20 +180,17 @@ def claude_vision_detect(
     model: str = DEFAULT_MODEL,
     http_post: HttpPost = urllib_post,
 ) -> DetectionResult:
-    """Claude(vision)に基準点の画素座標を推定させる。失敗時は例外。"""
+    """OpenAI(vision)に基準点の画素座標を推定させる。失敗時は例外。"""
     headers = {
-        "x-api-key": api_key,
-        "anthropic-version": "2023-06-01",
+        "Authorization": f"Bearer {api_key}",
         "content-type": "application/json",
     }
-    body = _build_claude_body(image_png, reference_points, model)
-    status, resp = http_post(ANTHROPIC_URL, headers, body)
+    body = _build_openai_body(image_png, reference_points, model)
+    status, resp = http_post(OPENAI_URL, headers, body)
     if status != 200:
-        raise RuntimeError(f"Claude API エラー status={status}: {resp[:300]!r}")
+        raise RuntimeError(f"OpenAI API エラー status={status}: {resp[:300]!r}")
     data = json.loads(resp.decode("utf-8"))
-    text = "".join(
-        blk.get("text", "") for blk in data.get("content", []) if blk.get("type") == "text"
-    )
+    text = _openai_text(data)
     parsed = _extract_json_block(text)
     want = {(c, r) for c, r in reference_points}
     points = []
@@ -195,14 +203,14 @@ def claude_vision_detect(
     warnings = []
     missing = want - {(p["col"], p["row"]) for p in points}
     if missing:
-        warnings.append(f"Claude が返さなかった基準点: {sorted(missing)}")
-    # Claude の推定は信頼度を自動算出できないので、必ず人間確認を促す。
+        warnings.append(f"OpenAI が返さなかった基準点: {sorted(missing)}")
+    # OpenAI の推定は信頼度を自動算出できないので、必ず人間確認を促す。
     warnings.append(
-        "Claude 推定結果です。保存前に必ず目視で確認し、外れていれば"
-        "「手動クリック」か「Claude で再試行」を使ってください。"
+        "OpenAI 推定結果です。保存前に必ず目視で確認し、外れていれば"
+        "「手動クリック」か「OpenAI で再試行」を使ってください。"
     )
     return DetectionResult(
-        method="claude",
+        method="openai",
         points=points,
         reliable=False,
         warnings=warnings,
@@ -339,8 +347,8 @@ class CalibApp:
     ):
         self._transport = transport
         self._http_post = http_post
-        self._api_key = api_key if api_key is not None else os.environ.get("ANTHROPIC_API_KEY")
-        self._model = model or os.environ.get("ANTHROPIC_MODEL", DEFAULT_MODEL)
+        self._api_key = api_key if api_key is not None else os.environ.get("OPENAI_API_KEY")
+        self._model = model or os.environ.get("OPENAI_MODEL", DEFAULT_MODEL)
         self._lock = threading.Lock()
         self._client: Optional[EiffelCalibClient] = None
         self._image_png: Optional[bytes] = None
@@ -348,7 +356,7 @@ class CalibApp:
         self._reference_points: List[Tuple[int, int]] = []
 
     @property
-    def claude_available(self) -> bool:
+    def openai_available(self) -> bool:
         return bool(self._api_key)
 
     # --- 各操作。例外は呼び出し側(ハンドラ)が 500 に変換する ---
@@ -364,17 +372,17 @@ class CalibApp:
             self._detection = None
         return {"ok": True, "width": int(w), "height": int(h)}
 
-    def detect_claude(self, reference_points: Sequence[Tuple[int, int]]) -> dict:
+    def detect_openai(self, reference_points: Sequence[Tuple[int, int]]) -> dict:
         with self._lock:
             png = self._image_png
         if png is None:
             raise RuntimeError("先に画像を取得してください")
         if not self._api_key:
             raise RuntimeError(
-                "ANTHROPIC_API_KEY が未設定です(手動クリックを使ってください)"
+                "OPENAI_API_KEY が未設定です(手動クリックを使ってください)"
             )
         ref = list(reference_points)
-        det = claude_vision_detect(
+        det = openai_vision_detect(
             png, ref, api_key=self._api_key, model=self._model,
             http_post=self._http_post,
         )
@@ -463,7 +471,7 @@ INDEX_HTML = """<!doctype html>
 </div>
 <div class="row">
   <button id="capture">1. 画像取得</button>
-  <button id="run" disabled>2. Claude で自動検出</button>
+  <button id="run" disabled>2. OpenAI で自動検出</button>
   <button id="manual" disabled>手動クリック</button>
   <button id="save" disabled>保存 (/calibration/save)</button>
 </div>
@@ -476,7 +484,7 @@ INDEX_HTML = """<!doctype html>
 <div id="imgwrap"><img id="overlay" style="display:none"><div id="dots"></div></div>
 <script>
 const PRESETS = __PRESETS__;
-const CLAUDE = __CLAUDE__;
+const OPENAI = __OPENAI__;
 const $=id=>document.getElementById(id);
 let manualMode=false, manualClicks=[], refList=[];
 
@@ -496,8 +504,8 @@ function applyPreset(){
   $("url").value = k==="eiffel_1" ? "http://172.20.10.4:5000" : "http://172.20.10.5:5000";
 }
 $("preset").onchange=applyPreset; applyPreset();
-if(!CLAUDE){
-  $("run").title="ANTHROPIC_API_KEY 未設定のため無効";
+if(!OPENAI){
+  $("run").title="OPENAI_API_KEY 未設定のため無効";
 }
 async function post(path,body){
   const r=await fetch(path,{method:"POST",headers:{"content-type":"application/json"},
@@ -520,8 +528,8 @@ $("capture").onclick=async()=>{
     $("status").textContent="取得中...";
     const j=await post("/api/start",{url:$("url").value});
     $("status").textContent="取得しました "+j.width+"x"+j.height
-      +"。Claude 自動検出、または手動クリックを押してください。";
-    $("run").disabled = !CLAUDE; $("manual").disabled=false; $("save").disabled=true;
+      +"。OpenAI 自動検出、または手動クリックを押してください。";
+    $("run").disabled = !OPENAI; $("manual").disabled=false; $("save").disabled=true;
     refreshOverlay();
   }catch(e){$("status").textContent="エラー: "+e.message;}
 };
@@ -529,8 +537,8 @@ $("run").onclick=async()=>{
   try{
     exitManual();
     const refpts=$("refpts").value;
-    $("status").textContent="Claude 検出中...";
-    const j=await post("/api/detect_claude",{reference_points:refpts});
+    $("status").textContent="OpenAI 検出中...";
+    const j=await post("/api/detect_openai",{reference_points:refpts});
     showDetection(j);
     refreshOverlay();
   }catch(e){$("status").textContent="エラー: "+e.message
@@ -606,7 +614,7 @@ $("save").onclick=async()=>{
 def _render_index(app: CalibApp) -> bytes:
     presets = {k: [list(p) for p in v] for k, v in PRESETS.items()}
     html = INDEX_HTML.replace("__PRESETS__", json.dumps(presets))
-    html = html.replace("__CLAUDE__", "true" if app.claude_available else "false")
+    html = html.replace("__OPENAI__", "true" if app.openai_available else "false")
     return html.encode("utf-8")
 
 
@@ -651,9 +659,9 @@ def make_handler(app: CalibApp):
                 body = self._read_json()
                 if path == "/api/start":
                     self._json(200, app.start_capture(body["url"]))
-                elif path == "/api/detect_claude":
+                elif path == "/api/detect_openai":
                     ref = parse_reference_points(body.get("reference_points", ""))
-                    self._json(200, app.detect_claude(ref))
+                    self._json(200, app.detect_openai(ref))
                 elif path == "/api/manual":
                     ref = parse_reference_points(body.get("reference_points", ""))
                     self._json(200, app.set_manual(ref, body.get("points", [])))
@@ -677,7 +685,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     server = ThreadingHTTPServer((args.bind, args.port), make_handler(app))
     url = f"http://{args.bind}:{args.port}/"
     print(f"Eiffel 自動キャリブレーション UI: {url}")
-    print(f"Claude 自動検出: {'有効' if app.claude_available else '無効(キー未設定→手動クリックのみ)'}")
+    print(f"OpenAI 自動検出: {'有効' if app.openai_available else '無効(キー未設定→手動クリックのみ)'}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
