@@ -1,6 +1,7 @@
 #ifndef PATH_CONTROLLER_H
 #define PATH_CONTROLLER_H
 
+#include "wall_fusion.h"
 #include <Arduino.h>
 #include <stddef.h>
 #include "motor.h"
@@ -98,6 +99,10 @@ public:
     float get_dist_to_target_mm() const { return dist_to_target_mm_; }
     float get_heading_error_rad() const { return heading_error_rad_; }
     size_t get_seg_index() const { return seg_index_; }
+    bool wall_fusion_active() const { return wall_fusion_.active(); }
+    float get_wall_lat_mm() const { return wall_fusion_.lat_mm(); }
+    int get_wall_mode() const { return wall_fusion_.mode(); }
+    float get_odo_lat_mm() const { return odo_lat_mm_; }
 
 private:
     Motor& motor_;
@@ -140,12 +145,18 @@ private:
     bool aborted_ = false;            // 衝突で走行中断(モーター出力しない)
     bool collision_detected_ = false; // mob.inoへ#COLLIDEを一度だけ通知
     uint32_t collide_ticks_ = 0;      // しきい値超過の継続tick数
+    static constexpr uint32_t COLLIDE_FRONT_TICKS = 50;  // [ms]
+    uint32_t collide_front_ticks_ = 0;  // 前センサ過大の継続tick数
 
     void begin_segment(size_t index);
     void advance_target(float dt_s);
     void advance_straight(const Segment& seg, float dt_s);
     void advance_slalom(const Segment& seg, float dt_s);
     void update_odometry();
+    void fuse_side_walls(float dt_s);
+
+    WallFusion wall_fusion_;
+    float odo_lat_mm_ = 0.0f;  // 直進区間の中心線に対する推定横位置(左が正)
 };
 
 #endif

@@ -47,8 +47,10 @@ void PathController::start(const Segment* segments, size_t count) {
 
     // 衝突検出状態の初期化(PRUNのたびにリセット)
     aborted_ = false;
+    collide_front_ticks_ = 0;
     collision_detected_ = false;
     collide_ticks_ = 0;
+    wall_fusion_.reset();
 
     if (seg_count_ > 0) {
         begin_segment(0);
@@ -189,12 +191,39 @@ void PathController::advance_target(float dt_s) {
 void PathController::update_odometry() {
     const float theta = sensors_.get_angle() - start_heading_rad_;
     const float dist_now = sensors_.get_distance();
-    const float delta_mm = dist_now - prev_sensors_dist_mm_;
+    float delta_mm = dist_now - prev_sensors_dist_mm_;
+    if (seg_index_ < seg_count_ &&
+        segments_[seg_index_].type == SegmentType::SLALOM) {
+        delta_mm *= params.odo_sl_scale;
+    }
     prev_sensors_dist_mm_ = dist_now;
 
     robot_x_mm_ += delta_mm * cosf(theta);
     robot_y_mm_ += delta_mm * sinf(theta);
     robot_theta_rad_ = theta;
+}
+
+void PathController::fuse_side_walls(float dt_s) {
+    // 迷路の通路に沿う直進(開始時の向きから90°単位)だけで使う。斜め直進は除く。
+    if (seg_index_ >= seg_count_ ||
+        segments_[seg_index_].type != SegmentType::STRAIGHT ||
+        fabsf(sinf(2.0f * seg_start_heading_rad_)) > 0.05f) {
+        wall_fusion_.reset();
+        return;
+    }
+    const float nx = -sinf(seg_start_heading_rad_);  // 中心線の左向き法線
+    const float ny = cosf(seg_start_heading_rad_);
+    odo_lat_mm_ = nx * (robot_x_mm_ - seg_start_x_mm_) + ny * (robot_y_mm_ - seg_start_y_mm_);
+    const float yaw = normalize_angle(robot_theta_rad_ - seg_start_heading_rad_);
+    const WallFusionConfig cfg = {
+        params.wf_ls0, params.wf_rs0, params.wf_ls_mm, params.wf_rs_mm,
+        params.wf_ls_rad, params.wf_rs_rad, params.path_wall_present,
+        params.wf_disagree, params.wf_tau};
+    const float step = wall_fusion_.update(
+        cfg, static_cast<float>(sensors_.get_ls()), static_cast<float>(sensors_.get_rs()),
+        static_cast<float>(sensors_.get_lf()), yaw, odo_lat_mm_, dt_s);
+    robot_x_mm_ += nx * step;
+    robot_y_mm_ += ny * step;
 }
 
 void PathController::update(float dt_s) {
@@ -209,6 +238,7 @@ void PathController::update(float dt_s) {
 
     advance_target(dt_s);
     update_odometry();
+    fuse_side_walls(dt_s);
 
     // 追従(pure pursuit): 仮想ターゲットへのベアリング角と、その方向への
     // 角度誤差(旋回側)、距離誤差(前進側、path_follow_mmを保つ)を計算。
@@ -288,7 +318,7 @@ void PathController::update(float dt_s) {
     // 側壁センサは角度に敏感で near-straight のときだけ信頼できるため、直進中
     // (heading制御でほぼまっすぐ)に限定し、ゲインは小さくバイアスをクランプする。
     // 既定 path_wall_kp=0 で無効(PSETで有効化・ライブ調整する)。
-    if (params.path_wall_kp > 0.0f && seg_index_ < seg_count_ &&
+    if (params.wf_tau <= 0.0f && params.path_wall_kp > 0.0f && seg_index_ < seg_count_ &&
         segments_[seg_index_].type == SegmentType::STRAIGHT) {
         const float ls = static_cast<float>(sensors_.get_ls());
         const float rs = static_cast<float>(sensors_.get_rs());
@@ -323,6 +353,22 @@ void PathController::update(float dt_s) {
             }
         } else {
             collide_ticks_ = 0;
+        }
+    }
+
+    // 前壁への衝突(2026-12-26): 壁に押し付けられて車輪が空転するとオドメトリは進み続け、
+    // 上の位置誤差では検出できない。前センサが正常走行では出ない値(90mmで約890、衝突時
+    // 1100〜1700)を続けたら衝突とみなす。壁センサLEDが有効なときだけ値が出る。
+    if (params.path_collide_lf > 0.0f) {
+        if (static_cast<float>(sensors_.get_lf()) > params.path_collide_lf) {
+            if (++collide_front_ticks_ >= COLLIDE_FRONT_TICKS) {
+                collision_detected_ = true;
+                aborted_ = true;
+                stop();
+                return;
+            }
+        } else {
+            collide_front_ticks_ = 0;
         }
     }
 

@@ -108,6 +108,20 @@ struct Params {
     float path_wall_kp;       // (rs-ls)[sensor unit] → heading バイアス [rad]
     float path_wall_present;  // ls,rs がこれ以上で「側壁あり」とみなす
     float path_wall_bias_max; // heading バイアスのクランプ [rad]
+    // 横壁センサによるオドメトリ横位置の補正(2026-12-26、wall_fusion.h)。
+    // wf_tau>0 のとき有効で、上の path_wall_kp 方式は使わない。WALL,1 が必要。
+    // NVS のキーは15文字以内。
+    float wf_tau;       // 補正の時定数 [s]。0以下で無効
+    float wf_ls0;       // 通路中央・正対時の ls
+    float wf_rs0;       // 通路中央・正対時の rs
+    float wf_ls_mm;     // 左へ1mm動いたときの ls の増加量
+    float wf_rs_mm;     // 左へ1mm動いたときの rs の減少量
+    float wf_ls_rad;    // 左へ1rad向いたときの ls の増加量
+    float wf_rs_rad;    // 左へ1rad向いたときの rs の減少量
+    float wf_disagree;  // 左右の推定の食い違いの許容 [mm]
+    // スラローム中の実移動距離 / エンコーダ距離(2026-12-26)。旋回中はタイヤが
+    // こすれて、エンコーダの距離が実際より長く出る。1.0 で補正なし。
+    float odo_sl_scale;
 
     // 衝突検出(2026-08-09追加)。PATH_FOLLOW中、位置誤差(dist_to_target_mm)か
     // 方位誤差(heading_error_rad)がしきい値を超えた状態が path_collide_ms
@@ -118,6 +132,7 @@ struct Params {
     // heading 最大~16°=0.28rad)より十分大きい値にしておくこと。0以下なら無効。
     float path_collide_dist_mm;  // 位置誤差しきい値 [mm]
     float path_collide_ang_rad;  // 方位誤差しきい値 [rad]
+    float path_collide_lf;       // 前センサによる衝突しきい値(0以下で無効)
     float path_collide_ms;       // しきい値超過が継続したら確定する時間 [ms]
 };
 

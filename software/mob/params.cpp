@@ -100,17 +100,29 @@ const Params kDefaultParams = {
     .path_blend_mm = 40.0f,
     .path_gate_mm = 200.0f,
     // Kanayama式横位置復元力(2026-08-07追加、Phase 2)。初期値は実機検証で調整する。
-    .path_ky = 0.004f,   // e_y=10mm で 0.04rad(≈2.3°)の横復元。実機で増減
+    .path_ky = 0.008f,   // e_y=10mm で 0.04rad(≈2.3°)の横復元。実機で増減
     .path_ky_max = 0.3f, // ≈17°まで
     .path_wall_kp = 0.05f,
     .path_wall_present = 150.0f,
     .path_wall_bias_max = 0.10f, // ≈5.7° まで
+    // 2026-12-26 (0,7)で横±12mm・向き±4°の実測から
+    .wf_tau = 0.1f,
+    .wf_ls0 = 328.0f,
+    .wf_rs0 = 273.0f,
+    .wf_ls_mm = 6.25f,
+    .wf_rs_mm = 5.0f,
+    .wf_ls_rad = 530.0f,
+    .wf_rs_rad = 515.0f,
+    .wf_disagree = 15.0f,
+    // 550mm/s・R90 の5カーブ後にカメラで測った位置ずれ(北25mm超・西14mm)から
+    .odo_sl_scale = 1.0f,
 
     // 衝突検出(2026-08-09)。実測の正常値(launch時 dist~45mm、スラローム中の
     // heading最大~16°=0.28rad)より十分大きい値。dist>150mm か |heading|>0.7rad
     // が120ms継続で確定。実機で要調整。
     .path_collide_dist_mm = 150.0f,
     .path_collide_ang_rad = 0.7f,  // ≈40°
+    .path_collide_lf = 1100.0f,
     .path_collide_ms = 120.0f,
 };
 
@@ -169,8 +181,18 @@ const ParamDef PARAM_TABLE[] = {
     {"path_wall_kp", offsetof(Params, path_wall_kp)},
     {"path_wall_present", offsetof(Params, path_wall_present)},
     {"path_wall_bias_max", offsetof(Params, path_wall_bias_max)},
+    {"wf_tau", offsetof(Params, wf_tau)},
+    {"wf_ls0", offsetof(Params, wf_ls0)},
+    {"wf_rs0", offsetof(Params, wf_rs0)},
+    {"wf_ls_mm", offsetof(Params, wf_ls_mm)},
+    {"wf_rs_mm", offsetof(Params, wf_rs_mm)},
+    {"wf_ls_rad", offsetof(Params, wf_ls_rad)},
+    {"wf_rs_rad", offsetof(Params, wf_rs_rad)},
+    {"wf_disagree", offsetof(Params, wf_disagree)},
+    {"odo_sl_scale", offsetof(Params, odo_sl_scale)},
     {"path_collide_dist_mm", offsetof(Params, path_collide_dist_mm)},
     {"path_collide_ang_rad", offsetof(Params, path_collide_ang_rad)},
+    {"path_collide_lf", offsetof(Params, path_collide_lf)},
     {"path_collide_ms", offsetof(Params, path_collide_ms)},
 };
 

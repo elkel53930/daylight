@@ -21,7 +21,7 @@
 
 // ファームウェアバージョン(VERコマンドで応答)。ロジックに意味のある変更を
 // したら必ず上げること(書き込み確認・動作切り分けに使う)。
-#define FW_VERSION "0.4.2"
+#define FW_VERSION "0.5.5"
 
 // Target wheel speed [m/s] (updated from MOT command via cmd_queue)
 static float target_vr_mps = 0.0f;
@@ -392,6 +392,18 @@ void updatePathFollow(float dt_s) {
     dbg_count++;
     if (dbg_count >= 50) {  // 20Hz
         dbg_count = 0;
+        // #W,ls,rs,lf,壁で測った横位置[mm],補正前の推定横位置[mm],モード(左が正。
+        // 0=不使用/1=両側/2=左/3=右、モード0では横位置の値は無効)
+        if (wall_sensor.is_enabled()) {
+            char wl[48];
+            snprintf(wl, sizeof(wl), "#W,%u,%u,%u,%.1f,%.1f,%d\n",
+                     static_cast<unsigned>(sensors.get_ls()),
+                     static_cast<unsigned>(sensors.get_rs()),
+                     static_cast<unsigned>(sensors.get_lf()),
+                     path_controller.get_wall_lat_mm(), path_controller.get_odo_lat_mm(),
+                     path_controller.wall_fusion_active() ? path_controller.get_wall_mode() : 0);
+            enqueue_msg_line(wl);
+        }
         // #T,seg,tx,ty,rx,ry,rtheta,dist,hdg_err
         char msg[64];
         snprintf(msg, sizeof(msg), "#T,%u,%.0f,%.0f,%.0f,%.0f,%.3f,%.1f,%.3f\n",
