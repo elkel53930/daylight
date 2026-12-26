@@ -1,6 +1,6 @@
 """eiffel_client.py — Eiffel(視覚エージェント)から迷路情報を取得し WallMap へ変換(2026-08-30)。
 
-`two-unit-network` ブランチの Eiffel 1号機(role=primary, 既定 172.20.10.4:5000)が公開する
+`two-unit-network` ブランチの Eiffel 1号機(role=primary, 既定 eiffel1:5000、Tailscale名)が公開する
 `GET /status.json` の `combined` フィールド(2台マージ済み・グローバル座標 16×8)を読む。
 標準ライブラリ(urllib)のみ。新規依存を追加しない。設計は `DESIGN_eiffel_liner.md`。
 
@@ -30,7 +30,7 @@ from typing import Iterable, Optional, Sequence, Tuple
 from geometry import Direction
 from maze import WallMap
 
-DEFAULT_HOST = "172.20.10.4"
+DEFAULT_HOST = "eiffel1"
 DEFAULT_PORT = 5000
 DEFAULT_TIMEOUT_S = 2.0
 

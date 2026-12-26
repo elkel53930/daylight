@@ -279,7 +279,7 @@ def main() -> None:
     ap.add_argument("--dir", choices=[d.name for d in Direction],
                     help="スタート向き(既定: 設定/S)")
     ap.add_argument("--config", help="mission.yaml のパス(任意)")
-    ap.add_argument("--host", help="Eiffel 1号機ホスト(既定 172.20.10.4)")
+    ap.add_argument("--host", help="Eiffel 1号機ホスト(既定 eiffel1)")
     ap.add_argument("--port", help="mob シリアルポート(既定 /dev/ttyUSB0)")
     ap.add_argument("--straight-mmps", type=float)
     ap.add_argument("--slalom-mmps", type=float)

@@ -1,6 +1,6 @@
 # mission.py の設定。CLI 引数が最優先(未指定のときここが使われる)。設計は DESIGN_eiffel_liner.md。
 eiffel:
-  host: 172.20.10.4        # Eiffel 1号機(role=primary、2台を集約)
+  host: eiffel1            # Eiffel 1号機(role=primary、2台を集約)。Tailscale名で解決
   port: 5000
   timeout_s: 2.0
 

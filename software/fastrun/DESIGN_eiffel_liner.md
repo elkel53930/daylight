@@ -9,11 +9,12 @@
 ## 1. Eiffel データ契約(実機 `two-unit-network` ブランチで確定)
 
 Eiffel の各号機が Flask HTTP サーバ(ポート 5000)を立てる。**1号機(role=primary,
-172.20.10.4)が2号機(role=secondary, 172.20.10.5)を zeroconf で発見し、結果を集約**する。
+eiffel1)が2号機(role=secondary, eiffel2)を zeroconf で発見し、結果を集約**する。
+ホスト名は Tailscale(VPN)で解決する(旧ローカルWi-Fiの 172.20.10.4/.5 は変動するため使わない)。
 Liner は **1号機の `GET /status.json` の `combined` フィールドだけ**を読む。
 
 ```
-GET http://172.20.10.4:5000/status.json  (role=primary)
+GET http://eiffel1:5000/status.json  (role=primary)
 {
   ready, last_update, last_error, role,          # role: standalone/primary/secondary
   maze_cols, maze_rows, threshold, cells, balls, # ← 1号機ローカルのみ。Linerは使わない
@@ -111,7 +112,7 @@ IDLE ─[ゴール受領]→ SYNC_MAP → PLAN → DRIVE → RECENTER → IDLE
 
 ```yaml
 eiffel:
-  host: 172.20.10.4        # 1号機(集約先)
+  host: eiffel1            # 1号機(集約先)。Tailscale名で解決
   port: 5000
   timeout_s: 2.0
 
