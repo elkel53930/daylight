@@ -10,7 +10,7 @@
   2. 0.5 秒待つ
   3. リロードサーボを 140 度へ
   4. アームサーボを 1000ms で 103 度へ
-  5. アームサーボが 103 度に到達(動かし始めて 1000ms 経過)したらファン Duty 50%
+  5. アームサーボが 103 度に到達(動かし始めて 1000ms 経過)したらファン Duty 45%(50% 以上にしないこと)
   6. ボールセンサ値が 100 を超えたらアームサーボを 1000ms で 0 度へ
   7. アームサーボが 0 度に到達(動かし始めて 1000ms 経過)したらファン Duty 0%
   8. 0.2 秒待つ
@@ -36,9 +36,14 @@ sys.path.insert(0, str(Path(__file__).parent))
 from futaba_servo import FutabaServo
 
 
+# 吸引ファンの Duty は必ず 50% 未満にする(ユーザー指示 2026-12-26)。
+FAN_PERCENT = 45
+FAN_MAX_BYTE = 127  # 127/255 = 49.8%
+
+
 def duty_percent_to_byte(percent: float) -> int:
-    """Duty [%] を FAN コマンドの 0-255 に変換する。"""
-    return max(0, min(255, round(255 * percent / 100.0)))
+    """Duty [%] を FAN コマンドの値に変換する(50% 未満に制限)。"""
+    return max(0, min(FAN_MAX_BYTE, round(255 * percent / 100.0)))
 
 
 class MobLink:
@@ -126,12 +131,12 @@ def run_sequence(mob_port: str, servo_port: str, ball_threshold: int) -> None:
         arm_move_start = time.monotonic()
         arm.set_angle(103, move_time_ms=1000)
 
-        # 5. 動かし始めて 1000ms 経過(103 度到達)したらファン Duty 50%
+        # 5. 動かし始めて 1000ms 経過(103 度到達)したらファンを回す
         remaining = 1.0 - (time.monotonic() - arm_move_start)
         if remaining > 0:
             time.sleep(remaining)
-        print("[5] ファン Duty → 50%")
-        mob.set_fan_percent(50)
+        print(f"[5] ファン Duty → {FAN_PERCENT}%")
+        mob.set_fan_percent(FAN_PERCENT)
 
         # 6. ボールセンサ値が 100 を超えたらアームサーボを 1000ms で 0 度へ(最大 3 秒待機)
         print(f"[6] ボールセンサ待機 (ball_raw > {ball_threshold}, 最大3秒) ...")
