@@ -13,24 +13,14 @@ const Params kDefaultParams = {
     .vbatt_nom = 8.0f,
     .speed_lpf_alpha = 0.12f,
 
-    // JOGFWD/JOGBACK の並進制御(速度内側ループ)。
-    .place_kp = 1200.0f,
-    .place_ki = 12000.0f,
-    .place_kd = 0.0f,
-    .place_out_max = 400.0f,
+    // 並進制御の速度測定にかけるLPF(10ms周期、時定数≈80ms)。
     .place_lpf_alpha = 0.12f,
 
-    // JOGFWD/JOGBACK の位置外側ループ。target_v_sum は左右輪速度の
-    // 「和」なので機体前後速度はこの半分。
-    // 2026-08-05: JOGFWD/JOGBACK が本体≈25mm/sと遅く低速で制御性が悪い
-    // (静止摩擦・バックラッシで動きがぎこちない)ため速度を引き上げ:
-    // kp 2.0→6.0、max 0.05→0.14(和=0.14 → 本体巡航≈70mm/s、従来25mm/sの
-    // 約3倍)。PSETライブ掃引(4.0/0.10・6.0/0.14・8.0/0.18)で60mm往復を比較し、
-    // 6.0/0.14 を選定: 60mm往復が総2.3s→1.6s、巡航≈75mm/s、オーバーシュート無し・
-    // 方向逆行0。HOLD の位置復元にも共用されるため静止保持(p2p 0.11mm)と
-    // 旋回後保持(並進 p2p 0.26mm)も発振しないことを実機確認済み。
+    // JOGFWD/JOGBACK。目標位置を台形速度プロファイル(最高速・加速度)で動かし、
+    // 遅れを place_pos_kp で直す(2026-12-26、jog_profile.h)。
     .place_pos_kp = 6.0f,
     .place_pos_max_mps = 0.14f,
+    .place_jog_accel = 0.5f,
 
     // HOLD/TURN/JOGTURN の並進抑制専用。JOG移動より弱いゲインにして
     // 旋回時の並進抑制ループ起因のガタつきを抑える。
@@ -138,14 +128,11 @@ const ParamDef PARAM_TABLE[] = {
     {"vbatt_nom", offsetof(Params, vbatt_nom)},
     {"speed_lpf_alpha", offsetof(Params, speed_lpf_alpha)},
 
-    {"place_kp", offsetof(Params, place_kp)},
-    {"place_ki", offsetof(Params, place_ki)},
-    {"place_kd", offsetof(Params, place_kd)},
-    {"place_out_max", offsetof(Params, place_out_max)},
     {"place_lpf_alpha", offsetof(Params, place_lpf_alpha)},
 
     {"place_pos_kp", offsetof(Params, place_pos_kp)},
     {"place_pos_max_mps", offsetof(Params, place_pos_max_mps)},
+    {"place_jog_accel", offsetof(Params, place_jog_accel)},
 
     {"ph_kp", offsetof(Params, place_hold_kp)},
     {"ph_ki", offsetof(Params, place_hold_ki)},

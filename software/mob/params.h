@@ -29,16 +29,13 @@ struct Params {
     // (並進成分)を目標へ追い込むPID。速度PID(speed_kp/ki)と誤差の単位・
     // 出力スケール(m/s→duty)は同じだがフィードフォワードが無いため、
     // 経路が異なる(2026-08-02新規追加、実機チューニング済み)。
-    float place_kp;
-    float place_ki;
-    float place_kd;
-    float place_out_max;
     float place_lpf_alpha;
 
     // JOGFWD/JOGBACK の位置制御(外側ループ)。sensors.get_distance()を
     // 目標位置へ寄せるP制御で目標並進速度を作り、上記の速度PIDへ渡す。
     float place_pos_kp;       // 位置誤差[m] → 目標速度[m/s]
-    float place_pos_max_mps;  // 目標速度のクランプ
+    float place_pos_max_mps;  // JOGFWD/JOGBACK の最高速度(機体前後)[m/s]
+    float place_jog_accel;    // JOGFWD/JOGBACK の加減速度[m/s^2]
 
     // HOLD/TURN/JOGTURN の「並進抑制」専用パラメータ。旋回時のガタつきを
     // 抑えるため、JOG移動用とは分離して個別に弱めて調整できるようにする。

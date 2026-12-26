@@ -4,6 +4,7 @@
 #include <Arduino.h>
 #include "motor.h"
 #include "sensors.h"
+#include "jog_profile.h"
 
 // 「その場」(=並進せずに同じ位置にとどまる)制御をまとめるクラス。
 // start() はその場に静止するだけ、start_turn() はその場旋回(超信地旋回)
@@ -11,7 +12,7 @@
 // 構成: sensors.get_distance()(1ms毎に常時更新されるオドメトリ、
 // place_controller自身の10ms窓推定とは別の独立した積分値)を開始時の値に
 // 保つP制御が目標並進速度を作り、それを2026-08-02実機チューニング済みの
-// 速度PID(place_kp/ki/kd)が追従する。当初は速度(左右輪速度の和)だけを
+// 速度PID(place_hold_kp/ki/kd)が追従する。当初は速度(左右輪速度の和)だけを
 // ゼロへ追い込む制御だったが、瞬間速度の平均がゼロでも位置がゆっくり
 // ドリフトしうる(復元力が無い)ため、位置フィードバックを追加した
 // (2026-08-02)。start_turn() ではこれに加えて、目標角度(角加速度一定の
@@ -56,9 +57,8 @@ public:
     void start_turn(float delta_angle_rad, bool as_jog = false);
 
     // JOGFWD/JOGBACK: 現在のヨー(向き)を保持したまま、前後に delta_dist_mm
-    // (正=前進、負=後退)だけ並進する。並進側の位置P制御(place_pos_kp/
-    // place_pos_max_mpsで低速クランプ)が pos_ref を delta ぶんずらして
-    // 滑らかに到達させ、旋回制御は開始時の向きを保持する。到達・整定で
+    // (正=前進、負=後退)だけ並進する。並進側は pos_ref を台形速度プロファイル
+    // (最高速 place_pos_max_mps・加速度 place_jog_accel)で滑らかに動かし、旋回制御は開始時の向きを保持する。到達・整定で
     // 一度だけ take_jog_arrived() が true を返す(到達後も位置・向きを保持)。
     void start_move(float delta_dist_mm);
 
@@ -149,6 +149,9 @@ private:
     enum class JogKind { NONE, MOVE, TURN };
     JogKind jog_kind_ = JogKind::NONE;
     bool jog_arrived_latch_ = false;
+    JogProfile jog_;                  // JOGFWD/JOGBACK の目標位置・速度
+    float jog_start_mm_ = 0.0f;       // 開始時の走行距離
+    float jog_vel_filt_mps_ = 0.0f;   // 目標速度(実測速度と同じLPFを通したもの)
 
     static int16_t calc_delta_14bit(uint16_t now, uint16_t prev);
     static float counts_to_m(int16_t delta_counts);

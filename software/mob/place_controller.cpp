@@ -59,9 +59,12 @@ void PlaceController::start_turn(float delta_angle_rad, bool as_jog) {
 
 void PlaceController::start_move(float delta_dist_mm) {
     reset_common();
-    // 並進側: pos_ref を delta ぶんずらす。update_translational の位置P制御が
-    // place_pos_max_mps で低速クランプしつつ滑らかに寄せ、到達後は保持する。
-    pos_ref_mm_ = sensors_.get_distance() + delta_dist_mm;
+    // 並進側: update_translational が pos_ref を台形プロファイルで delta ぶん動かし、
+    // 到達後は保持する。
+    jog_start_mm_ = sensors_.get_distance();
+    pos_ref_mm_ = jog_start_mm_;
+    jog_.start(delta_dist_mm / 1000.0f);
+    jog_vel_filt_mps_ = 0.0f;
     // 旋回側: 現在の向きを保持(delta=0のstart_turn相当)。移動中もヨーを
     // 開始角に保つことで、直進が横へ逸れるのを防ぐ。
     turning_ = true;
@@ -124,16 +127,24 @@ float PlaceController::counts_to_m(int16_t delta_counts) {
 
 float PlaceController::update_translational(float dt_s) {
     // 外側ループ: 位置(sensors.get_distance())から目標並進速度を作る。
-    // JOGFWD/JOGBACK は移動用ゲイン、HOLD/TURN/JOGTURN は並進抑制専用
-    // の弱めゲインを使い分ける(2026-08-05)。
+    // JOGFWD/JOGBACK では目標位置をプロファイルに沿って動かし、その速度を先回りして
+    // 与える。速度FBのゲインは HOLD/TURN と共通(2026-12-26: 専用の kp1200/ki12000 は
+    // 速度LPFの遅れ約80msに対して強すぎ、機体がガクついた)。
     const bool jog_move = (jog_kind_ == JogKind::MOVE);
+    float vel_ref = 0.0f;
+    if (jog_move) {
+        jog_.step(dt_s, params.place_pos_max_mps, params.place_jog_accel);
+        vel_ref = jog_.vel_mps;
+        pos_ref_mm_ = jog_start_mm_ + jog_.pos_m * 1000.0f;
+        // 実測速度と同じLPFを通し、測定の遅れを誤差と取り違えないようにする。
+        jog_vel_filt_mps_ += params.place_lpf_alpha * (vel_ref - jog_vel_filt_mps_);
+    }
     const float pos_kp = jog_move ? params.place_pos_kp : params.place_hold_pos_kp;
-    // JOGFWD/JOGBACK のみ、位置外側ループの速度上限を2倍にして実速度を引き上げる。
-    const float pos_max = jog_move ? (params.place_pos_max_mps * 2.0f) : params.place_hold_pos_max_mps;
-    const float pid_kp = jog_move ? params.place_kp : params.place_hold_kp;
-    const float pid_ki = jog_move ? params.place_ki : params.place_hold_ki;
-    const float pid_kd = jog_move ? params.place_kd : params.place_hold_kd;
-    const float pid_out_max = jog_move ? params.place_out_max : params.place_hold_out_max;
+    const float pos_max = params.place_hold_pos_max_mps;
+    const float pid_kp = params.place_hold_kp;
+    const float pid_ki = params.place_hold_ki;
+    const float pid_kd = params.place_hold_kd;
+    const float pid_out_max = params.place_hold_out_max;
 
     const float pos_error_m = (pos_ref_mm_ - sensors_.get_distance()) / 1000.0f;
     float target_v_sum = pos_kp * pos_error_m;
@@ -144,6 +155,7 @@ float PlaceController::update_translational(float dt_s) {
     // 誤差が正(目標より遅れている/後ろへ流れている)なら両輪へ同じ正の
     // duty補正を与える(左右差=回転成分には触れず、並進成分だけを対称に
     // 補正する)。start()単体でもstart_turn()と組み合わせても常に動く。
+    if (jog_move) target_v_sum += 2.0f * jog_vel_filt_mps_;
     const float v_sum = vr_filt_mps_ + vl_filt_mps_;
     const float err = target_v_sum - v_sum;
 
@@ -156,7 +168,11 @@ float PlaceController::update_translational(float dt_s) {
     const float deriv = (dt_s > 0) ? (err - prev_err_) / dt_s : 0.0f;
     prev_err_ = err;
 
-    float u = pid_kp * err + pid_ki * integ_ + pid_kd * deriv;
+    float vbatt = sensors_.get_battery_voltage();
+    if (vbatt < 6.0f) vbatt = params.vbatt_nom;  // 起動直後・異常値ガード
+    const float ff = params.kf_duty_per_mps * (params.vbatt_nom / vbatt) * vel_ref;
+
+    float u = ff + pid_kp * err + pid_ki * integ_ + pid_kd * deriv;
     if (u > pid_out_max) u = pid_out_max;
     if (u < -pid_out_max) u = -pid_out_max;
     return u;
@@ -329,7 +345,7 @@ void PlaceController::update(float dt_s) {
     if (jog_kind_ == JogKind::MOVE) {
         const float pos_err_mm = fabsf(pos_ref_mm_ - sensors_.get_distance());
         const float v_sum = fabsf(vr_filt_mps_ + vl_filt_mps_);
-        if (pos_err_mm < JOG_DIST_TOL_MM && v_sum < JOG_VEL_TOL_MPS) {
+        if (jog_.done() && pos_err_mm < JOG_DIST_TOL_MM && v_sum < JOG_VEL_TOL_MPS) {
             jog_arrived_latch_ = true;
             jog_kind_ = JogKind::NONE;
         }
